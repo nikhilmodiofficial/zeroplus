@@ -7,23 +7,25 @@ export function loadYT() {
     setTimeout(() => { if (!window.YT?.Player) { api = null; no(new Error('slow')); } }, 15000);
   }));
 }
-export async function mount(el, id, start, h) {
+export async function mount(el, id, start, h, host = 'https://www.youtube-nocookie.com') {
   const YT = await loadYT(); if (!el.isConnected) return null;
   let p = null, ready = false, dead = false; const box = document.createElement('div'); el.replaceChildren(box);
   const slow = setTimeout(() => { if (!ready && !dead) h.fail('slow'); }, 20000);
+  let sub = null; const again = async () => { dead = true; try { p.destroy(); } catch {} sub = await mount(el, id, start, h, 'https://www.youtube.com').catch(() => { h.fail('net'); return null; }); if (gone) sub?.destroy(); }; let gone = false; // some videos refuse the no-cookie player but allow the normal one
   p = new YT.Player(box, {
-    host: 'https://www.youtube-nocookie.com', videoId: id, width: '100%', height: '100%',
+    host, videoId: id, width: '100%', height: '100%',
     playerVars: { autoplay: 1, start: Math.floor(start) || 0, rel: 0, modestbranding: 1, playsinline: 1, origin: location.origin, iv_load_policy: 3 },
     events: {
       onReady: () => { ready = true; clearTimeout(slow); if (dead) return p.destroy(); const f = p.getIframe?.(); if (f) f.title = 'Video'; h.ready?.(info()); },
-      onStateChange: (e) => { if (!dead) h.state?.(e.data, info()); }, onError: (e) => { clearTimeout(slow); if (!dead) h.fail(e.data); },
+      onStateChange: (e) => { if (!dead) h.state?.(e.data, info()); }, onError: (e) => { clearTimeout(slow); if (dead) return; if (host.includes('nocookie') && ![2, 100].includes(e.data)) again(); else h.fail(e.data); },
     },
   });
   const safe = (f, d) => { try { return ready ? f() ?? d : d; } catch { return d; } };
   const info = () => ({ dur: safe(() => p.getDuration(), 0), title: safe(() => p.getVideoData()?.title, ''), ch: safe(() => p.getVideoData()?.author, '') });
+  const via = (k, own) => (...a) => (sub ? sub[k](...a) : own(...a));
   return {
-    playing: () => safe(() => p.getPlayerState() === 1, false), pos: () => safe(() => p.getCurrentTime(), 0), rate: () => safe(() => p.getPlaybackRate(), 1), info, seek: (t) => safe(() => { p.seekTo(t, true); p.playVideo(); }), pause: () => safe(() => p.pauseVideo()), play: () => safe(() => p.playVideo()),
-    destroy() { dead = true; clearTimeout(slow); try { p.destroy(); } catch {} },
+    playing: via('playing', () => safe(() => p.getPlayerState() === 1, false)), pos: via('pos', () => safe(() => p.getCurrentTime(), 0)), rate: via('rate', () => safe(() => p.getPlaybackRate(), 1)), seek: via('seek', (t) => safe(() => { p.seekTo(t, true); p.playVideo(); })), pause: via('pause', () => safe(() => p.pauseVideo())), play: via('play', () => safe(() => p.playVideo())),
+    destroy() { gone = true; dead = true; clearTimeout(slow); sub?.destroy(); try { p.destroy(); } catch {} },
   };
 }
 // read the ids of a public playlist through the player itself: no API key needed

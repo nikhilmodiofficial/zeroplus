@@ -1,4 +1,4 @@
-import * as E from './engine.js'; import * as DB from './store.js'; import * as FX from './fx.js'; import * as PL from './player.js'; import { I } from './icons.js'; import { createMeter } from './meter.js'; import { zeroMap } from './map.js'; import { sfx, soundOn, setSound } from './sfx.js';
+import * as E from './engine.js'; import * as DB from './store.js'; import * as FX from './fx.js'; import * as PL from './player.js'; import { I } from './icons.js'; import { createMeter } from './meter.js'; import { zeroMap, mix } from './map.js'; import { sfx, soundOn, setSound } from './sfx.js';
 const { $, $$, esc, fmt, clock, toast, calm } = FX; const main = $('#main');
 const today = () => E.dayKey(); const now = () => Date.now(); const uid = () => now().toString(36) + Math.random().toString(36).slice(2, 7);
 const S = new Proxy({}, { get: (_, k) => DB.S[k], set: (_, k, v) => { DB.S[k] = v; return true; } });
@@ -54,13 +54,15 @@ function pill() { const nav = $('#tabs'), a = $('#tabs a[aria-current]'), p = $(
 // ---------- home
 const words = (t) => `<span class="sr">${esc(t)}</span><span aria-hidden="true">${t.split(' ').map((w, i) => `<span class="w" style="--i:${i}">${esc(w)}</span>`).join(' ')}</span>`;
 function tiers() { const a = S.active.slice(0, 2).map((g) => ({ g, name: DB.goal(g)?.n || 'Goal', color: DB.goalColor(g) })); while (a.length < 2) a.push({ g: null, name: 'Empty', color: '#7c869b' }); a.push({ g: 'tp', name: 'Time Pass', color: DB.goalColor('tp') }); return a.map((t) => ({ ...t, progress: t.g ? Math.min(1, used(t.g) / Math.max(1, target(t.g))) : 1 })); }
-const bars = () => `<svg viewBox="0 0 200 200">${tiers().map((t, i) => { const r = [88, 66, 45][i]; return `<circle cx="100" cy="100" r="${r}"/><circle class="f" cx="100" cy="100" r="${r}" pathLength="100" stroke="${t.color}" stroke-dasharray="${t.progress * 100} 100"/>`; }).join('')}<path d="M100 84v32M84 100h32"/></svg>`;
+const flat = () => { // the same zero without WebGL: three bands of dots, lit by today's progress
+  const cv = $('#flat'); if (!cv || $('#stage.live')) return; const T = tiers(), dot = look() === 'raat' ? '#37435c' : '#b4bccb'; const n = 840, L = Array.from({ length: n }, (_, i) => { const t = T[i % 3]; return { v: i / n < t.progress && t.g ? 1 : 0, c: t.color, d: mix(dot, t.color, 0.45) }; }); maps.push(zeroMap(cv, L, T[0].color));
+};
 function hello() { const h = new Date().getHours(); return h < 4 ? 'Late night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 const LINES = ['Today is sealed.', 'Not what you expect.', 'Something new is in.', 'Start from zero.', 'One more than yesterday.', 'You haven’t seen this.'];
 function home() {
   const d = day(), s = st(), isOpen = !!d?.open; dayAtRender = today(); if (isOpen) ensurePlan(); const full = isOpen && S.active.length && S.active.every((g) => d.done[g]); const line = LINES[Math.floor(E.rng(S.seed + today())() * LINES.length)];
   main.innerHTML = `<section class="hero ${isOpen ? 'is-open' : ''}" aria-labelledby="h">
-    <div class="stage" id="stage"><div class="flat" aria-hidden="true">${bars()}</div><canvas id="gl" aria-hidden="true"></canvas></div><div class="slot" id="slot" aria-hidden="true"></div>
+    <div class="stage" id="stage"><div class="flat" aria-hidden="true"><canvas id="flat" class="zc"></canvas></div><canvas id="gl" aria-hidden="true"></canvas></div><div class="slot" id="slot" aria-hidden="true"></div>
     <div class="say">
       <h1 id="h" tabindex="-1">${words(full ? 'Rings closed.' : isOpen ? (d.gold ? 'It’s a double day.' : 'Here’s your set.') : line)}</h1>
       ${isOpen ? `<p class="lead">${full ? 'Both goals are done. Enjoy your Time Pass, or see you tomorrow.' : d.gold ? 'Every point counts twice today. It doesn’t happen often.' : 'Every minute you learn turns dots into pluses.'}</p><div class="plates" id="plates">${plates()}</div>`
@@ -118,12 +120,12 @@ async function mountWorld(isOpen) {
     t3d ||= import('./zero.js'); const m = await t3d; if (n !== mountN || !cv.isConnected) return; const l = look(); const d = day();
     const T = await m.createScene(cv, { tiers: tiers(), open: isOpen, gold: !!d?.gold && isOpen, ground: GROUND[l], night: l === 'raat', reduced: calm() });
     if (n !== mountN || !cv.isConnected) return T.destroy(); world = T; $('#stage').classList.add('live');
-    cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#stage')?.classList.remove('live'); });
+    cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (T === world) { $('#stage')?.classList.remove('live'); flat(); } });
     cv.onpointermove = (e) => { const h = T.hit(e.clientX, e.clientY); cv.style.cursor = h != null ? 'pointer' : ''; T.hover(typeof h === 'number' ? h : -1); $$('.plate').forEach((p) => p.classList.toggle('hot', T.isOpen && Number(p.dataset.i) === h)); };
     cv.onpointerleave = () => { T.hover(-1); $$('.plate.hot').forEach((p) => p.classList.remove('hot')); };
     cv.onclick = (e) => { const h = T.hit(e.clientX, e.clientY); if (h == null) return T.isOpen ? T.nudge() : undefined; if (!day()?.open) { if (S.active.length) act.open(); return; } if (h === 'plus') return T.nudge(); const a = $(`.plate[data-i="${h}"] [data-dive]`); if (a) a.click(); else T.nudge(); };
     new IntersectionObserver((x) => T.visible(x[0].isIntersecting)).observe(cv);
-  } catch (e) { t3d = null; $('#stage')?.classList.remove('live'); }
+  } catch (e) { t3d = null; $('#stage')?.classList.remove('live'); flat(); }
 }
 
 // ---------- goals
@@ -219,12 +221,12 @@ const noteLi = (n) => `<li>${n.at ? `<button class="link" data-act="seek" data-i
 const article = (x) => `<div class="art"><p class="paper big">${esc(x.ch)}</p><p id="astate">This opens on the publisher’s site. Your reading time is added when you come back.</p><a class="btn big" href="${esc(x.id)}" target="_blank" rel="noopener" data-act="read">${I('book-open')}Start reading</a></div>`;
 async function startVideo(at) {
   const my = sess; const scr = $('#screen'); if (!scr) return; scr.innerHTML = '<div class="load"></div>';
-  try { my.pl = await PL.mount(scr, my.id, at, { ready: (i) => learn(my, i), state: (s, i) => { if (sess !== my) return; my.m.set({ playing: s === 1 }); settle(my); learn(my, i); if (s === 0) finish(my); }, fail: (c) => sess === my && videoFail(c) }); if (sess !== my) my.pl?.destroy(); } catch { if (sess === my) videoFail('net'); }
+  try { my.pl = await PL.mount(scr, my.id, at, { ready: (i) => learn(my, i), state: (s, i) => { if (sess !== my) return; my.m.set({ playing: s === 1 }); settle(my); learn(my, i); if (s === 0) finish(my); }, fail: (c) => { if (sess === my) videoFail(c); } }); if (sess !== my) my.pl?.destroy(); } catch { if (sess === my) videoFail('net'); }
 }
 function learn(my, i) { if (sess !== my) return; const p = (S.prog[my.id] ||= { p: 0, w: 0, ts: now() }); let ch = false; if (i.dur > 0 && Math.abs((p.dur || 0) - i.dur) > 2) { p.dur = Math.round(i.dur); ch = true; } if (i.title && (my.x.title === 'Video' || /^Video \d+$/.test(my.x.title))) { p.t = i.title.slice(0, 200); my.x.title = p.t; $('#ttl').textContent = p.t; document.title = p.t; ch = true; } if (ch) DB.save(true); }
 function videoFail(c) {
   const scr = $('#screen'); if (!scr) return; const net = c === 'net' || c === 'slow'; const gone = c === 100 || c === 2; sess.pl?.destroy(); sess.pl = null; if (gone) { (S.prog[sess.id] ||= { p: 0, w: 0 }).dead = 1; DB.save(true); }
-  scr.innerHTML = `<div class="art"><p><b>${net ? 'Can’t reach YouTube.' : gone ? 'This video was removed from YouTube.' : 'This one only plays on YouTube.'}</b></p><p>${net ? 'Check your connection or ad blocker.' : gone ? 'It won’t be offered again.' : 'Watch it there. Your time is added when you come back.'}</p><div class="row">${net ? '<button class="btn" data-act="retry">Try again</button>' : ''}${gone ? '<button class="btn" data-act="next">Give me another</button>' : `<a class="btn ${net ? 'ghost' : ''}" target="_blank" rel="noopener" data-act="read" href="https://www.youtube.com/watch?v=${esc(sess.id)}">Watch on YouTube</a>`}</div></div>`;
+  scr.innerHTML = `<div class="art" data-code="${esc(c)}"><p><b>${net ? 'Can’t reach YouTube.' : gone ? 'This video was removed from YouTube.' : 'This one only plays on YouTube.'}</b></p><p>${net ? 'Check your connection or ad blocker.' : gone ? 'It won’t be offered again.' : 'Watch it there. Your time is added when you come back.'}</p><div class="row">${gone ? '' : `<button class="btn ${net ? '' : 'ghost'}" data-act="retry">Try again</button>`}${gone ? '<button class="btn" data-act="next">Give me another</button>' : `<a class="btn ${net ? 'ghost' : ''}" target="_blank" rel="noopener" data-act="read" href="https://www.youtube.com/watch?v=${esc(sess.id)}">Watch on YouTube</a>`}</div></div>`;
 }
 async function why(id, my) {
   const d = await DB.details(id); if (sess !== my || !d) return; let rel = []; try { await DB.loadHT(); rel = d[4].map(DB.find).filter(Boolean); } catch {} if (sess !== my) return;
