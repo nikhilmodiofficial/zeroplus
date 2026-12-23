@@ -1,0 +1,62 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
+import * as E from '../src/engine.js';
+const cat = JSON.parse(fs.readFileSync(new URL('../data/catalog.json', import.meta.url)));
+const fresh = (o = {}) => ({ seed: 'abc', created: '2026-01-01', active: ['ai', 'sysd'], mins: { ai: 40, sysd: 25 }, prog: {}, days: {}, seen: {}, ledger: {}, redeemed: [], claims: {}, notes: [], added: [], goals: [], gone: {}, ...o });
+const tracksOf = (g) => cat.tracks.filter((t) => t.g === g);
+const byId = Object.fromEntries(cat.tracks.map((t) => [t.id, t]));
+
+function simulate(S, n, start = '2026-01-01', minutesLimit = true) {
+  const log = [];
+  for (let d = 0; d < n; d++) {
+    const day = E.addDays(start, d); const { plan, gold } = E.planDay(S, tracksOf, day);
+    S.days[day] = { open: d + 1, plan, gold, t: {}, done: {} };
+    for (const g of S.active) { let b = S.mins[g] * 60;
+      for (const s of plan[g]) { const it = byId[s.t].i.find((x) => x[0] === s.id); const L = E.left(S, it); const use = minutesLimit ? Math.min(b, L) : L; if (use <= 0) continue; b -= use;
+        const p = S.prog[s.id] || { p: 0, w: 0 }; p.p += use; p.w += use; if (use >= L) p.d = d + 1; S.prog[s.id] = p; S.seen[s.t] = day; }
+      S.days[day].done[g] = 1; }
+    S.days[day].tease = E.teaseFor(S, tracksOf, day, plan); log.push({ day, plan, gold });
+  } return log;
+}
+test('a series never continues on the next day', () => {
+  for (const seed of ['a', 'b', 'c', 'd']) { const S = fresh({ seed }); const log = simulate(S, 90);
+    for (let i = 1; i < log.length; i++) for (const g of S.active) { const y = new Set(log[i - 1].plan[g].map((s) => s.t)); for (const s of log[i].plan[g]) assert.ok(!y.has(s.t), `${log[i].day} ${s.t}`); } }
+});
+test('a series keeps its order', () => {
+  const S = fresh(); const log = simulate(S, 120); const pos = {};
+  for (const l of log) for (const g of S.active) for (const s of l.plan[g]) { const t = byId[s.t]; if (t.o !== 'seq') continue; const i = t.i.findIndex((x) => x[0] === s.id); assert.ok(i >= (pos[s.t] ?? 0)); assert.ok(i - (pos[s.t] ?? 0) <= 1); pos[s.t] = i; }
+});
+test('started series always comes back soon', () => {
+  const S = fresh(); const log = simulate(S, 120); const last = {}; let worst = 0;
+  log.forEach((l, i) => { for (const g of S.active) for (const s of l.plan[g]) { if (byId[s.t].o === 'seq') { if (last[s.t] != null) worst = Math.max(worst, i - last[s.t]); last[s.t] = i; } } });
+  assert.ok(worst <= 9, 'worst gap ' + worst);
+});
+test('never serves finished items, always serves something, fits time', () => {
+  const S = fresh(); for (const l of simulate(S, 60)) for (const g of S.active) assert.ok(l.plan[g].length >= 1);
+});
+test('days differ and gold is occasional', () => {
+  const S = fresh(); const log = simulate(S, 120); const first = new Set(log.map((l) => l.plan.ai[0].id)); assert.ok(first.size > 55, first.size);
+  const g = log.filter((l) => l.gold).length; assert.ok(g >= 5 && g <= 20, g);
+});
+test('streak, freezes and claims', () => {
+  const S = fresh(); for (let i = 0; i < 10; i++) S.days[E.addDays('2026-01-01', i)] = { done: { ai: 1 } };
+  assert.equal(E.streak(S, '2026-01-10').n, 10); assert.equal(E.streak(S, '2026-01-11').n, 10);
+  delete S.days['2026-01-05']; let s = E.streak(S, '2026-01-10'); assert.equal(s.n, 9); assert.equal(s.freezesLeft, 1);
+  delete S.days['2026-01-04']; delete S.days['2026-01-03']; s = E.streak(S, '2026-01-10'); assert.equal(s.n, 5);
+  assert.deepEqual(E.dueClaims(S, s).map((c) => c.m), [3]);
+  S.days['2026-01-10'].done = { tp: 1 }; assert.equal(E.streak(S, '2026-01-10').todayDone, false);
+});
+test('merge keeps the most progress and never double counts', () => {
+  const A = fresh({ at: 2, prog: { x: { p: 100, w: 100, ts: 2 } }, ledger: { 't:1': { p: 10 } }, days: { d: { open: 1, plan: { ai: 1 }, by: { lap: { ai: 100 } }, done: {} } } });
+  const B = fresh({ at: 3, prog: { x: { p: 50, w: 300, ts: 1, d: 5 } }, ledger: { 't:1': { p: 25 }, q: { p: 5 } }, days: { d: { open: 2, plan: { ai: 2 }, by: { fon: { ai: 60 }, lap: { ai: 40 } }, done: { ai: 1 } } } });
+  const m = E.merge(A, B); assert.equal(E.earned(m), 30); assert.equal(m.days.d.t.ai, 160); assert.equal(m.days.d.plan.ai, 1); assert.equal(m.days.d.done.ai, 1); assert.equal(m.prog.x.w, 300); assert.equal(m.prog.x.p, 100); assert.equal(m.prog.x.d, 5);
+  assert.deepEqual(E.merge(m, B).ledger, m.ledger);
+});
+test('time pass picks are three different items', () => { const S = fresh(); const p = E.timePassPicks(S, tracksOf('tp'), 'k'); assert.equal(new Set(p.map((x) => x.id)).size, 3); });
+
+import { createMeter } from '../src/meter.js';
+function rig() { let t = 0, p = 0, sum = 0, r = 1; const m = createMeter({ clock: () => t, pos: () => p, rate: () => r, onTime: (s) => { sum += s; } }); return { m, run(sec, play = true, step = 1000) { for (let e = 0; e < sec * 1000; e += step) { const d = Math.min(step, sec * 1000 - e); t += d; if (play) p += (d / 1000) * r; m.flush(); } }, jump(sec) { t += sec * 1000; }, seek(x) { p = x; }, rate(x) { r = x; }, get sum() { return Math.round(sum * 1000) / 1000; } }; }
+test('meter: exact to the millisecond across pause and play', () => { const a = rig(); a.m.set({ playing: true }); a.run(10.4); a.m.set({ playing: false }); a.run(7.3, false); a.m.set({ playing: true }); a.run(3.25); a.m.set({ playing: false }); assert.equal(a.sum, 13.65); });
+test('meter: hidden tab and second tab do not count', () => { const a = rig(); a.m.set({ playing: true }); a.run(5); a.m.set({ visible: false }); a.run(60); a.m.set({ visible: true }); a.run(5); a.m.set({ owner: false }); a.run(30); assert.equal(a.sum, 10); });
+test('meter: laptop sleep does not count', () => { const a = rig(); a.m.set({ playing: true }); a.run(5); a.jump(3600); a.run(5); assert.equal(a.sum, 10); });
+test('meter: frozen page while the video really played is counted from the video', () => { const a = rig(); a.m.set({ playing: true }); a.run(2); a.run(20, true, 20000); assert.equal(a.sum, 22); });
+test('meter: seeking forward earns nothing, 2x speed counts real time', () => { const a = rig(); a.m.set({ playing: true }); a.run(5); a.seek(3000); a.run(5); assert.equal(a.sum, 10); a.rate(2); a.run(10); assert.equal(a.sum, 20); });

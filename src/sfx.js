@@ -1,0 +1,17 @@
+// Quiet synthesised sounds. Nothing is downloaded, nothing plays before a tap, and one switch turns it all off.
+let ac = null, out = null; const KEY = 'zp-sound'; export const soundOn = () => { try { return localStorage.getItem(KEY) !== '0'; } catch { return true; } }; export const setSound = (v) => { try { localStorage.setItem(KEY, v ? '1' : '0'); } catch {} };
+function ctx() { if (!soundOn()) return null; try { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createGain(); out.gain.value = 0.16; const c = ac.createDynamicsCompressor(); out.connect(c); c.connect(ac.destination); } if (ac.state === 'suspended') ac.resume(); return ac; } catch { return null; } }
+const buzz = (p) => { if (soundOn() && navigator.userActivation?.hasBeenActive !== false) try { navigator.vibrate?.(p); } catch {} };
+function tone(f, at, len, { type = 'sine', v = 0.5, to = f, a = 0.006 } = {}) { const c = ac, t = c.currentTime + at, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (to !== f) o.frequency.exponentialRampToValueAtTime(to, t + len); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(g); g.connect(out); o.start(t); o.stop(t + len + 0.05); }
+function air(at, len, f0, f1, v = 0.4) { const c = ac, n = Math.floor(c.sampleRate * len), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; const s = c.createBufferSource(), q = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime + at; s.buffer = b; q.type = 'bandpass'; q.Q.value = 1.2; q.frequency.setValueAtTime(f0, t); q.frequency.exponentialRampToValueAtTime(f1, t + len); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + len * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + len); s.connect(q); q.connect(g); g.connect(out); s.start(t); }
+const N = [392, 440, 523.25, 587.33, 659.25, 783.99, 880, 1046.5]; let step = 0;
+export const sfx = {
+  charge() { if (!ctx()) return; air(0, 0.85, 220, 2600, 0.5); tone(98, 0, 0.85, { to: 294, v: 0.35, a: 0.4 }); buzz([8, 90, 10, 70, 12, 50, 16, 30, 20]); },
+  open(gold) { if (!ctx()) return; tone(73.4, 0, 0.7, { v: 0.9, to: 49 }); [293.66, 440, 587.33, 739.99].forEach((f, i) => tone(f * (gold ? 1.122 : 1), 0.03 + i * 0.055, 1.5, { type: 'triangle', v: 0.3 })); if (gold) [1174.7, 1480, 1760, 2349].forEach((f, i) => tone(f, 0.35 + i * 0.09, 0.9, { v: 0.14 })); buzz(gold ? [40, 40, 60] : 35); },
+  tap() { if (!ctx()) return; tone(880, 0, 0.06, { to: 660, v: 0.16 }); buzz(6); },
+  plus() { if (!ctx()) return; const f = N[step++ % N.length]; tone(f, 0, 0.5, { type: 'triangle', v: 0.38 }); tone(f * 2, 0.05, 0.5, { v: 0.16 }); buzz(14); }, // climbs one note with every thing you finish
+  goal() { if (!ctx()) return; [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, i * 0.09, 0.9, { type: 'triangle', v: 0.36 })); buzz([20, 50, 30]); },
+  flip(big) { if (!ctx()) return; air(0, 0.18, 900, 3000, 0.25); (big ? [659.25, 880, 1108.7, 1318.5] : [659.25, 880]).forEach((f, i) => tone(f, 0.3 + i * 0.07, 0.8, { type: 'triangle', v: 0.3 })); buzz([10, 280, 25]); },
+  dive() { if (!ctx()) return; air(0, 0.7, 300, 3600, 0.55); tone(110, 0, 0.7, { to: 330, v: 0.25, a: 0.3 }); buzz(12); },
+  tick() { if (!ctx()) return; tone(1500, 0, 0.025, { v: 0.12 }); buzz(4); },
+};

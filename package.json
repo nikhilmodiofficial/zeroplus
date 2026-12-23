@@ -1,0 +1,10 @@
+{
+  "name": "zeroplus",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "rm -f assets/*.js && esbuild src/app.js --bundle --splitting --format=esm --outdir=assets --entry-names=[name] --chunk-names=[name]-[hash] --minify --target=es2022 --charset=utf8",
+    "test": "node --test test/engine.test.mjs"
+  },
+  "devDependencies": { "esbuild": "^0.25.0" }
+}
