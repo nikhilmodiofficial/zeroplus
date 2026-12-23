@@ -2,7 +2,7 @@ import * as E from './engine.js'; import * as DB from './store.js'; import * as 
 const { $, $$, esc, fmt, clock, toast, calm } = FX; const main = $('#main');
 const today = () => E.dayKey(); const now = () => Date.now(); const uid = () => now().toString(36) + Math.random().toString(36).slice(2, 7);
 const S = new Proxy({}, { get: (_, k) => DB.S[k], set: (_, k, v) => { DB.S[k] = v; return true; } });
-const GROUND = { din: '#eff1f6', raat: '#0a0f1a' }; const POP = ['#ff6b45', '#ffffff'];
+const GROUND = { din: '#eff1f6', raat: '#0a0f1a' }; const POP = ['#ff7647', '#ffffff'];
 const thumb = (id, q = 'hqdefault') => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/${q}.jpg`;
 const enc = encodeURIComponent; const link = (id) => `#/dekho/${enc(id)}`;
 let maps = [], route = '', world = null, sess = null, dayAtRender = '';
