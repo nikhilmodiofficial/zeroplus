@@ -6,7 +6,7 @@ Static site: vanilla JavaScript, raw WebGL2, no framework, no login, no tracking
 
 - `src/engine.js` plans the day. A series never continues on the very next day, and its order never breaks.
 - `src/meter.js` counts time. Only real playback counts: not pauses, seeks, hidden tabs, sleep or a second tab.
-- `src/store.js` keeps progress on the device, with a daily backup and optional sync between unlocked devices.
+- `src/store.js` keeps progress on the device, with a daily backup and optional sync through Google sign-in (`src/auth.js`).
 - `src/zero.js` draws the ring on Today. `src/map.js` draws each goal.
 - `data/vault.json` holds private playlists, encrypted with AES-GCM (PBKDF2, 900,000 rounds).
 

@@ -1,7 +1,7 @@
 // State, content index, private vault and sync. Everything works offline; sync is a bonus.
-import * as E from './engine.js';
+import * as E from './engine.js'; import * as A from './auth.js';
 const KEY = 'zp-state-v1', VKEY = 'zp-vault-v1';
-const API = 'https://pxiujtqmcqgnofrqfobg.supabase.co/rest/v1/rpc/', PUB = 'sb_publishable_zYmM8d2l3dSHwbmywrBupA_IaV7CuWy';
+const API = 'https://pxiujtqmcqgnofrqfobg.supabase.co/rest/v1/rpc/';
 
 export const TREATS = [
   { id: 'free', n: 'Two guilt-free hours', cost: 150, k: 'chhota' }, { id: 'meetha', n: 'Something sweet', cost: 220, k: 'chhota' },
@@ -20,7 +20,18 @@ export let storageOk = true, broken = false;
 const subs = new Set(); export const onChange = (f) => subs.add(f);
 
 function valid(x) { return x && typeof x === 'object' && x.v === 1 && Array.isArray(x.active) && x.prog && x.days && x.ledger; }
-export function normal(x) { const d = def(); const o = { ...d, ...x }; for (const k in d) if (o[k] == null || typeof o[k] !== typeof d[k] || Array.isArray(o[k]) !== Array.isArray(d[k])) o[k] = d[k]; if (!o.treats.length) o.treats = TREATS; return o; }
+// Everything that enters (saved state, a restored backup, another device) passes through here, so views can trust ids, numbers and links.
+const ID = /^[\w-]{1,60}$/, num = (n, lo, hi, d = lo) => (Number.isFinite(+n) ? Math.min(hi, Math.max(lo, +n)) : d), str = (t, n = 300) => String(t ?? '').slice(0, n); const okItem = (u) => /^[\w-]{11}$/.test(u) || (/^https?:\/\/[^\s"<>]+$/i.test(u) && u.length < 2000);
+function clean(o) {
+  o.active = [...new Set(o.active.filter((g) => ID.test(g)))].slice(0, 2); o.mins = Object.fromEntries(Object.entries(o.mins).filter(([g]) => ID.test(g)).map(([g, m]) => [g, num(m, 5, 240, 25)])); o.tpMin = num(o.tpMin, 0, 240, 20);
+  const mini = (m) => ID.test(m?.id) && { ...m, id: m.id, n: str(m.n, 60) }; o.goals = o.goals.filter((g) => ID.test(g?.id)).map((g) => ({ ...g, n: str(g.n, 60), c: /^#[\da-f]{6}$/i.test(g.c) ? g.c : '#8fa3c4', m: (Array.isArray(g.m) ? g.m : []).map(mini).filter(Boolean) })); o.xm = o.xm.filter((m) => ID.test(m?.g)).map(mini).filter(Boolean);
+  o.added = o.added.filter((a) => a && okItem(str(a.u, 2000)) && ID.test(a.g) && ID.test(a.m || 'extra') && ID.test(a.id)).map((a) => ({ ...a, t: str(a.t), c: str(a.c, 100), s: num(a.s, 0, 360000), k: a.k ? 1 : 0, ...(a.list ? { list: str(a.list, 70).replace(/[^\w-]/g, ''), listName: str(a.listName, 120) } : {}) }));
+  o.treats = o.treats.filter((t) => ID.test(t?.id)).map((t) => ({ ...t, n: str(t.n, 60), cost: Math.round(num(t.cost, 1, 1e6, 100)), k: /^\w{1,12}$/.test(t.k) ? t.k : 'chhota' })); for (const k in o.ledger) { const x = o.ledger[k]; if (!x || typeof x !== 'object') delete o.ledger[k]; else { x.p = num(x.p, -1e6, 1e6, 0); x.ts = num(x.ts, 0, 9e15, 0); } }
+  o.hist = o.hist.filter((h) => typeof h === 'string' && okItem(h)); o.redeemed = o.redeemed.filter((r) => ID.test(r?.id)).map((r) => ({ ...r, n: str(r.n, 60), cost: num(r.cost, 0, 1e6, 0), ts: num(r.ts, 0, 9e15, 0) })); const secs = (m) => { for (const g in m || {}) if (!ID.test(g)) delete m[g]; else m[g] = num(m[g], 0, 90000, 0); }; for (const k in o.days) { const d = o.days[k]; if (!/^\d{4}-\d\d-\d\d$/.test(k) || !d || typeof d !== 'object') { delete o.days[k]; continue; } secs(d.t); for (const v in d.by || {}) secs(d.by[v]); }
+  o.notes = o.notes.filter((n) => ID.test(n?.id)).map((n) => ({ ...n, ts: num(n.ts, 0, 9e15, 0), at: num(n.at, 0, 1e6, 0) })); if (!o.treats.length) o.treats = TREATS; return o;
+}
+const strip = (x) => JSON.parse(JSON.stringify(x), (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v));
+export function normal(x) { x = strip(x); const d = def(); const o = { ...d, ...x }; for (const k in d) if (o[k] == null || typeof o[k] !== typeof d[k] || Array.isArray(o[k]) !== Array.isArray(d[k])) o[k] = d[k]; return clean(o); }
 export function load() {
   try {
     const raw = localStorage.getItem(KEY); if (!raw) return;
@@ -33,7 +44,7 @@ function write() { clearTimeout(tSave); tSave = 0; try { localStorage.setItem(KE
 export function save(quiet) { S.at = Date.now(); if (!tSave) tSave = setTimeout(write, 400); queueSync(); if (!quiet) subs.forEach((f) => f()); }
 export const flush = () => { if (tSave) write(); };
 export function backupDaily() { try { const k = KEY + '-backup-day', d = E.dayKey(); if (localStorage.getItem(k) !== d) { localStorage.setItem(KEY + '-backup', JSON.stringify(S)); localStorage.setItem(k, d); } } catch {} }
-addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { try { const x = JSON.parse(e.newValue); if (valid(x)) { S = normal(E.merge(S, x)); subs.forEach((f) => f()); } } catch {} } });
+addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { try { const x = JSON.parse(e.newValue); if (valid(x)) { S = normal(E.merge(S, normal(x))); subs.forEach((f) => f()); } } catch {} } });
 export function importState(txt) { const x = JSON.parse(txt); if (!valid(x)) throw new Error('bad'); S = normal(E.merge(S, normal(x))); save(); }
 
 // ---------- content
@@ -62,40 +73,48 @@ export function find(id) {
 }
 let htById = null, htP = null;
 export function loadHT() { return (htP ||= getJSON('data/ht.json').then((d) => { ht = d; htById = new Map(d.v.map((v) => [v[0], v])); return d; }).catch((e) => { htP = null; throw e; })); }
+export function pool() { // [id, title, by, topics, score, type, dated, words, year, votes, kind]; kind: 0 HackerTube, 1 article, 2 added by him
+  if (!ht) return []; const L = ht.v.filter((v) => !(S.no[v[0]] > 0)), have = new Set(ht.v.map((v) => v[0])); const x = []; for (const t of tracksOf('tp')) for (const i of t.i) { if (have.has(i[0]) && !t.own) continue; if (have.has(i[0])) { const k = L.findIndex((v) => v[0] === i[0]); if (k >= 0) L[k] = Object.assign([...L[k]], { 10: 2 }); continue; } have.add(i[0]); x.push([i[0], i[1], i[3] || '', [], t.own ? 30 : 12, -1, 0, t.n.toLowerCase(), 0, 0, t.own ? 2 : 1]); } return [...x, ...L];
+}
 export const htGet = (id) => htById?.get(id);
 const hash = (s) => { let x = 0; for (const c of s) x = (Math.imul(x, 31) + c.codePointAt(0)) >>> 0; return x % 128; };
 const shardP = {};
 export async function details(id) { const n = hash(id); try { const d = await (shardP[n] ||= getJSON(`data/d/${n}.json`)); return d[id] || null; } catch { delete shardP[n]; return null; } }
 
 // ---------- vault: AES-GCM, key from a password (PBKDF2). Once per device.
-export const vaultOpen = () => !!vault; let syncKey = null;
-function readVaultCache() { try { const v = JSON.parse(localStorage.getItem(VKEY)); if (v?.tracks) { vault = v; syncKey = v.sync; } } catch {} }
+export const vaultOpen = () => !!vault;
+function readVaultCache() { try { const v = JSON.parse(localStorage.getItem(VKEY)); if (v?.tracks) vault = v; } catch {} }
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export async function unlock(pw) {
   const v = await getJSON('data/vault.json'); const enc = new TextEncoder();
   const k = await crypto.subtle.importKey('raw', enc.encode(pw.trim()), 'PBKDF2', false, ['deriveKey']);
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(v.salt), iterations: v.iter }, k, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   let plain; try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(v.iv) }, key, b64(v.ct)); } catch { return false; }
-  vault = JSON.parse(new TextDecoder().decode(plain)); syncKey = vault.sync; try { localStorage.setItem(VKEY, JSON.stringify(vault)); } catch {}
-  index(); subs.forEach((f) => f()); sync(); return true;
+  vault = JSON.parse(new TextDecoder().decode(plain)); try { localStorage.setItem(VKEY, JSON.stringify(vault)); } catch {}
+  index(); subs.forEach((f) => f()); return true;
 }
-export function lock() { flush(); try { localStorage.removeItem(VKEY); } catch {} vault = null; syncKey = null; status = 'off'; index(); subs.forEach((f) => f()); }
+export function lock() { flush(); try { localStorage.removeItem(VKEY); } catch {} vault = null; index(); subs.forEach((f) => f()); }
 
-// ---------- sync
-export let status = 'off'; let rev = 0, busy = false, dirty = false, tSync = 0, fails = 0;
+// ---------- sync: one row per signed-in person. Pull, merge, push; if another device got there first, merge again.
+export let status = A.user() ? 'busy' : 'off'; let rev = 0, busy = false, dirty = false, tSync = 0, fails = 0; const OWNER = 'zp-owner';
 const setStatus = (s) => { if (s !== status) { status = s; dispatchEvent(new CustomEvent('zp-sync')); } };
-async function rpc(fn, body, keep) { const c = new AbortController(); const t = setTimeout(() => c.abort(), 15000); try { const r = await fetch(API + fn, { method: 'POST', headers: { apikey: PUB, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: c.signal, keepalive: !!keep }); if (!r.ok) throw new Error(r.status); return await r.json(); } finally { clearTimeout(t); } }
-function queueSync() { dirty = true; if (syncKey && !tSync) tSync = setTimeout(() => { tSync = 0; sync(); }, Math.min(300000, 12000 * 2 ** fails)); }
-export async function sync() {
-  if (!syncKey || busy) return; busy = true; setStatus('busy');
-  try {
-    const r = await rpc('zeroplus_pull', { k: syncKey }); if (!r) throw new Error('key'); rev = r.rev;
-    if (valid(r.data)) { const before = JSON.stringify(S.days) + S.at; S = normal(E.merge(S, normal(r.data))); index(); if (before !== JSON.stringify(S.days) + S.at) subs.forEach((f) => f()); }
-    for (let n = 0; n < 4; n++) {
-      dirty = false; const w = await rpc('zeroplus_push', { k: syncKey, d: S, base_rev: rev });
-      if (w.ok) { rev = w.rev; break; } if (w.error || n === 3) throw new Error(w.error || 'busy');
-      rev = w.rev; if (valid(w.data)) { S = normal(E.merge(S, normal(w.data))); index(); }
-    }
-    write(); fails = 0; setStatus('ok');
-  } catch { fails = Math.min(5, fails + 1); setStatus('fail'); dirty = true; } finally { busy = false; if (dirty) queueSync(); }
+async function rpc(fn, body) {
+  for (let n = 0; ; n++) {
+    const t = await A.access(n > 0); if (!t) throw new Error('signed out'); const c = new AbortController(), to = setTimeout(() => c.abort(), 15000);
+    try { const r = await fetch(API + fn, { method: 'POST', headers: { apikey: A.PUB, authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: c.signal }); if (r.status === 401 && !n) continue; if (!r.ok) throw new Error(r.status); return await r.json(); } finally { clearTimeout(to); }
+  }
 }
+function queueSync() { dirty = true; if (A.user() && !tSync) tSync = setTimeout(() => { tSync = 0; sync(); }, Math.min(300000, 12000 * 2 ** fails)); }
+function claim(id) { // a different Google account never inherits this device's progress; the old state is kept aside
+  let o = null; try { o = localStorage.getItem(OWNER); } catch {} if (o === id) return; if (o) { try { localStorage.setItem(KEY + '-' + o, JSON.stringify(S)); } catch {} let x = null; try { x = JSON.parse(localStorage.getItem(KEY + '-' + id)); } catch {} S = valid(x) ? normal(x) : def(); index(); write(); subs.forEach((f) => f()); } try { localStorage.setItem(OWNER, id); } catch {}
+}
+const take = (d) => { if (!valid(d)) return; const a = JSON.stringify(S); const m = normal(E.merge(S, normal(d))); if (JSON.stringify(m) !== a) { S = m; index(); subs.forEach((f) => f()); } };
+export async function sync() {
+  const u = A.user(); if (!u) return setStatus('off'); if (busy) { dirty = true; return; } busy = true; setStatus('busy'); claim(u.id);
+  try {
+    const r = await rpc('zeroplus_my_pull', {}); if (A.user()?.id !== u.id) return; rev = r.rev; take(r.data);
+    for (let n = 0; n < 5; n++) { dirty = false; const w = await rpc('zeroplus_my_push', { d: S, base_rev: rev }); if (w.ok) { rev = w.rev; break; } if (n === 4) throw new Error('contended'); rev = w.rev; take(w.data); }
+    write(); fails = 0; setStatus('ok');
+  } catch { fails = Math.min(5, fails + 1); setStatus(A.user() ? 'fail' : 'out'); dirty = true; } finally { busy = false; if (dirty && A.user()) queueSync(); }
+}
+export const user = A.user, canSignIn = A.canSignIn, signIn = A.signIn, finishSignIn = A.finish; export async function signOut() { flush(); clearTimeout(tSync); tSync = 0; await A.signOut(); setStatus('off'); }
