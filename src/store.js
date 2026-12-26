@@ -70,7 +70,7 @@ export function index() {
 export const tracksOf = (g) => byGoal[g] || [];
 export const track = (id) => trackById.get(id);
 export function find(id) {
-  const x = items.get(id); if (x) return { id, title: S.prog[id]?.t || x.it[1], secs: E.duration(S, x.it), known: !!(S.prog[id]?.dur || x.it[2]), ch: x.it[3], art: x.it[4] === 1, g: x.t.g, t: x.t, it: x.it };
+  const x = items.get(id); if (x) return { id, title: S.prog[id]?.t || x.it[1], secs: E.duration(S, x.it), known: !!(S.prog[id]?.dur || x.it[2]), ch: x.it[3], art: x.it[4] > 0, lab: x.it[4] === 2, /* 2: a problem set, done only when he ticks it */ g: x.t.g, t: x.t, it: x.it };
   const h = htById?.get(id); if (h) return { id, title: h[1], secs: S.prog[id]?.dur || 0, known: !!S.prog[id]?.dur, ch: h[2], art: false, g: 'tp', t: null, it: [id, h[1], 0, h[2]] };
   return null;
 }
