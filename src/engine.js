@@ -138,9 +138,9 @@ export function timePassPicks(S, tracks, salt, n = 3) {
 // ---------- streak: derived from days, so it can never drift
 export const dayOk = (d) => !!d && Object.keys(d.done || {}).some((g) => g !== 'tp');
 export function streak(S, today) { // walked forward: a third miss in a month ends the run, a freeze is only spent while there is a run to save
-  let n = 0, from = null, frozen = []; const used = {}; const first = Object.keys(S.days).filter((k) => dayOk(S.days[k]) && daysBetween(k, today) >= 0).sort()[0];
+  let n = 0, from = null, frozen = []; const used = {}; const off = restDays(S); const first = Object.keys(S.days).filter((k) => dayOk(S.days[k]) && daysBetween(k, today) >= 0).sort()[0];
   for (let k = first; k && daysBetween(k, today) >= 0; k = addDays(k, 1)) {
-    if (dayOk(S.days[k])) { n++; from ||= k; continue; } if (k === today || !n) continue;
+    if (dayOk(S.days[k])) { n++; from ||= k; continue; } if (k === today || !n || off.has(k)) continue;
     const m = k.slice(0, 7); if ((used[m] || 0) < FREEZES_PER_MONTH) { used[m] = (used[m] || 0) + 1; frozen.push(k); } else { n = 0; from = null; frozen = []; }
   }
   return { n, from, frozen, freezesLeft: FREEZES_PER_MONTH - (used[today.slice(0, 7)] || 0), todayDone: dayOk(S.days[today]) };
@@ -162,6 +162,24 @@ export function mystery(r) { return weighted([[8, 34], [12, 26], [20, 20], [35, 
 export function mergeBy(a = {}, b = {}) { const o = {}; for (const d of new Set([...Object.keys(a), ...Object.keys(b)])) { o[d] = { ...a[d] }; for (const g in b[d] || {}) o[d][g] = Math.max(o[d][g] || 0, b[d][g]); } return o; }
 export function sumBy(by = {}) { const t = {}; for (const d in by) for (const g in by[d]) t[g] = (t[g] || 0) + by[d][g]; return t; }
 
+// ---------- challenge: an ordered list of steps with an end date
+export const chKey = (c, s) => (s.k === 'w' ? s.v : `ch:${c.id}:${s.id}`);
+export const restDays = (S) => new Set(Object.values(S.ch || {}).flatMap((c) => c?.off || [])); // planned days off neither break a streak nor cost a freeze
+export function chSet(S, c) { const o = S.ch?.[c.id] || {}; return { on: o.on ?? 1, end: o.end || c.end, off: o.off || c.off || [], min: o.min || c.min || 60, start: c.start }; }
+export const chSteps = (c) => c.ph.flatMap((p) => p.s.map((s) => ({ ...s, ph: p.id, key: chKey(c, s) })));
+export const chLeft = (S, s) => { const p = S.prog[s.key]; if (p?.d || p?.dead) return 0; const got = s.k === 'w' ? Math.max(p?.p || 0, 0) : p?.w || 0; return Math.max(5, Math.round(s.min - got / 60)); };
+const skipped = (S, s) => S.skip?.[s.key] > 0;
+export function chStats(S, c, today) {
+  const o = chSet(S, c), L = chSteps(c), live = L.filter((s) => !skipped(S, s)); const open = live.filter((s) => chLeft(S, s) > 0); const mins = (x) => x.reduce((a, s) => a + chLeft(S, s), 0);
+  const from = daysBetween(today, o.start) > 0 ? o.start : today; let days = 0, all = 0; for (let k = from; daysBetween(k, o.end) >= 0 && all < 400; k = addDays(k, 1), all++) if (!o.off.includes(k) && !(k === today && S.days[today]?.done?.ch)) days++;
+  const must = mins(open.filter((s) => !s.opt)), extra = mins(open.filter((s) => s.opt)); const togo = Math.max(0, daysBetween(today, o.end)); const over = daysBetween(o.end, today) > 0;
+  return { ...o, total: live.length, done: live.length - open.length, open, must, extra, left: must + extra, days, togo, over, complete: !open.length, offToday: o.off.includes(today), soon: daysBetween(today, o.start) > 0, need: Math.ceil(must / Math.max(1, days)), needAll: Math.ceil((must + extra) / Math.max(1, days)) };
+}
+// today's share: the next steps in order, up to the daily minutes. Order never changes.
+export function chPlan(S, c, today, used = 0) {
+  const o = chSet(S, c); let left = Math.max(0, o.min - used); const out = []; for (const s of chSteps(c)) { if (skipped(S, s) || !chLeft(S, s)) continue; if (out.length && left < Math.min(12, chLeft(S, s) * 0.5)) break; out.push(s.key); left -= chLeft(S, s); if (left <= 0) break; } return out;
+}
+
 export const SETTINGS = ['active', 'tpMin', 'look', 'treats'];
 // ---------- merge two devices
 export function merge(a, b) {
@@ -178,18 +196,20 @@ export function merge(a, b) {
   for (const [k, v] of Object.entries(newer.days)) {
     const p = o.days[k]; if (!p) { o.days[k] = v; continue; }
     const first = (p.open || Infinity) <= (v.open || Infinity) ? p : v; const by = mergeBy(p.by, v.by); const t = sumBy(by);
-    o.days[k] = { ...p, ...v, plan: first.plan, gold: first.gold, tease: first.tease, open: first.open, by, t, done: { ...v.done, ...p.done }, box: { ...p.box, ...v.box } };
+    o.days[k] = { ...p, ...v, plan: first.plan, gold: first.gold, tease: first.tease, chp: first.chp || p.chp || v.chp, open: first.open, by, t, done: { ...v.done, ...p.done }, box: { ...p.box, ...v.box } };
   }
   o.seen = { ...older.seen }; for (const k in newer.seen) if (!o.seen[k] || o.seen[k] < newer.seen[k]) o.seen[k] = newer.seen[k];
   o.ledger = { ...older.ledger }; for (const k in newer.ledger) if (!o.ledger[k] || o.ledger[k].p < newer.ledger[k].p) o.ledger[k] = newer.ledger[k];
   // on/off flags carry the time they changed: +ts is on, -ts is off, the latest change wins
-  for (const f of ['likes', 'later', 'no']) { const m = { ...(older[f] || {}) }; for (const [k, v] of Object.entries(newer[f] || {})) if (!m[k] || Math.abs(v) >= Math.abs(m[k])) m[k] = v; o[f] = m; }
+  for (const f of ['likes', 'later', 'no', 'skip']) { const m = { ...(older[f] || {}) }; for (const [k, v] of Object.entries(newer[f] || {})) if (!m[k] || Math.abs(v) >= Math.abs(m[k])) m[k] = v; o[f] = m; }
   o.claims = { ...older.claims }; for (const [k, v] of Object.entries(newer.claims)) { const u = v.used || o.claims[k]?.used; o.claims[k] = u ? { ...v, used: u } : v; }
   o.hist = [...new Set([...(newer.hist || []), ...(older.hist || [])])].slice(0, 200);
   // each setting carries the time it was changed, so a fresh phone or a busy tab can never overwrite choices made elsewhere
   const x = newer.set || {}, y = older.set || {}; const pick = (f) => ((y[f] || 0) > (x[f] || 0) ? older : newer); for (const f of SETTINGS) o[f] = pick(f)[f]; o.mins = {}; for (const g of new Set([...Object.keys(older.mins || {}), ...Object.keys(newer.mins || {})])) o.mins[g] = pick('mins.' + g).mins?.[g] ?? newer.mins?.[g] ?? older.mins?.[g];
   o.set = { ...y }; for (const f in x) o.set[f] = Math.max(o.set[f] || 0, x[f]);
+  o.ch = { ...older.ch }; for (const [k, v] of Object.entries(newer.ch || {})) if (!o.ch[k] || (v.ts || 0) >= (o.ch[k].ts || 0)) o.ch[k] = v;
   o.gone = { ...older.gone, ...newer.gone };
+  { const m = new Map(); for (const c of [...(older.chs || []), ...(newer.chs || [])]) if (!o.gone[c.id] && (!m.has(c.id) || (c.ts || 0) >= (m.get(c.id).ts || 0))) m.set(c.id, c); o.chs = [...m.values()]; } // the latest edit of a challenge wins, whichever device made it
   for (const f of ['redeemed', 'notes', 'added', 'goals', 'xm']) {
     const m = new Map(); for (const x of [...(older[f] || []), ...(newer[f] || [])]) if (!o.gone[x.id]) m.set(x.id, x); o[f] = [...m.values()];
   }

@@ -76,3 +76,22 @@ test('streak: third miss resets, no reward is paid twice when the start moves ba
   Q.days['2026-02-02'] = { done: { ai: 1 } }; assert.equal(E.dueClaims(Q, E.streak(Q, '2026-02-05')).length, 0);
 });
 test('resume point', () => { const at = (p, dur, x) => E.resumeAt({ prog: { v: { p, dur, ...x } } }, 'v'); assert.equal(at(300, 900), 296); assert.equal(at(5, 900), 0); assert.equal(at(880, 900), 0); assert.equal(at('bad', 900), 0); assert.equal(E.resumeAt({ prog: {} }, 'v'), 0); });
+
+const CH = JSON.parse(fs.readFileSync(new URL('../data/challenge.json', import.meta.url)))[0];
+test('challenge: every video exists, ids are unique, instructions are complete', () => {
+  const have = new Set(cat.tracks.flatMap((t) => t.i.map((i) => i[0]))); const L = E.chSteps(CH); assert.equal(new Set(L.map((s) => s.key)).size, L.length);
+  for (const s of L) { assert.ok(s.n && s.min > 0 && s.why, s.key); if (s.k === 'w') assert.ok(have.has(s.v), s.v); else assert.ok(s.how.length && s.end && s.g, s.id); }
+});
+test('challenge: days off are left out, order holds, and it finishes in time at the set pace', () => {
+  const S = fresh({ ch: { [CH.id]: { on: 1, off: CH.off, ts: 1 } }, skip: {} }); let day = CH.start, seen = [], last = '';
+  for (let n = 0; n < 40 && !E.chStats(S, CH, day).complete; n++, day = E.addDays(day, 1)) { S.days[day] = { done: {}, t: {} }; if (CH.off.includes(day)) continue; let b = CH.min; const P = E.chPlan(S, CH, day); assert.ok(P.length); for (const k of P) { const s = E.chSteps(CH).find((x) => x.key === k), L = E.chLeft(S, s), u = Math.min(b, L); if (u <= 0) break; b -= u; const p = (S.prog[k] ||= { p: 0, w: 0 }); p.p += u * 60; p.w += u * 60; if (u >= L) { p.d = n + 1; seen.push(k); } } S.days[day].done.ch = 1; last = day; }
+  assert.deepEqual(seen, E.chSteps(CH).map((s) => s.key)); assert.ok(E.daysBetween(last, CH.end) >= 0, last);
+  assert.equal(E.streak(S, last).frozen.length, 0); assert.equal(E.streak(S, last).n, E.daysBetween(CH.start, last) + 1 - 3);
+});
+test('challenge: missing days raises what each day needs, skipping lowers it', () => {
+  const S = fresh({ ch: {}, skip: {} }); const a = E.chStats(S, CH, CH.start).need, b = E.chStats(S, CH, '2027-01-10').need; assert.ok(b > a); const s = E.chSteps(CH).find((x) => !x.opt); S.skip[s.key] = 5; assert.ok(E.chStats(S, CH, '2027-01-10').must < E.chStats({ ...S, skip: {} }, CH, '2027-01-10').must);
+  assert.ok(E.chStats(S, CH, '2027-02-01').over);
+});
+test('challenge settings: the later change wins on every device', () => {
+  const a = fresh({ at: 5, ch: { x: { on: 0, ts: 9 } }, skip: { q: 3 } }), b = fresh({ at: 8, ch: { x: { on: 1, ts: 2 } }, skip: { q: -7 } }); for (const m of [E.merge(a, b), E.merge(b, a)]) { assert.equal(m.ch.x.on, 0); assert.equal(m.skip.q, -7); }
+});
