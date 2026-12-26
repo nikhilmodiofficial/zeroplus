@@ -60,3 +60,19 @@ test('meter: hidden tab and second tab do not count', () => { const a = rig(); a
 test('meter: laptop sleep does not count', () => { const a = rig(); a.m.set({ playing: true }); a.run(5); a.jump(3600); a.run(5); assert.equal(a.sum, 10); });
 test('meter: frozen page while the video really played is counted from the video', () => { const a = rig(); a.m.set({ playing: true }); a.run(2); a.run(20, true, 20000); assert.equal(a.sum, 22); });
 test('meter: seeking forward earns nothing, 2x speed counts real time', () => { const a = rig(); a.m.set({ playing: true }); a.run(5); a.seek(3000); a.run(5); assert.equal(a.sum, 10); a.rate(2); a.run(10); assert.equal(a.sum, 20); });
+
+test('settings: a fresh device never overrides choices made elsewhere', () => {
+  const base = { v: 1, created: '2026-01-01', seed: 'a', prog: {}, days: {}, seen: {}, ledger: {}, claims: {}, gone: {}, redeemed: [], notes: [], added: [], goals: [], xm: [], hist: [], treats: [] };
+  const old = { ...base, at: 100, active: ['phil'], mins: { phil: 50, ai: 30 }, tpMin: 10, look: 'din', set: { active: 90, 'mins.phil': 91, tpMin: 92, look: 93 } };
+  const fresh = { ...base, seed: 'b', at: 999, active: ['ai', 'pm'], mins: { ai: 30, pm: 25 }, tpMin: 20, look: 'raat', set: {} };
+  for (const m of [E.merge(old, fresh), E.merge(fresh, old)]) { assert.deepEqual(m.active, ['phil']); assert.equal(m.mins.phil, 50); assert.equal(m.tpMin, 10); assert.equal(m.look, 'din'); }
+  const later = { ...fresh, set: { active: 500 } }; const m = E.merge(old, later); assert.deepEqual(m.active, ['ai', 'pm']); assert.equal(m.mins.phil, 50);
+});
+test('streak: third miss resets, no reward is paid twice when the start moves back', () => {
+  const S = { created: '2026-01-01', days: {}, claims: {} }; const ok = (d) => { S.days[`2026-01-${String(d).padStart(2, '0')}`] = { done: { ai: 1 } }; };
+  for (const d of [2, 3, 4, 6, 7, 9, 10]) ok(d); let s = E.streak(S, '2026-01-10'); assert.equal(s.n, 7); assert.equal(s.freezesLeft, 0);
+  ok(12); s = E.streak(S, '2026-01-12'); assert.equal(s.n, 1); assert.equal(s.from, '2026-01-12');
+  const Q = { created: '2026-02-01', days: { '2026-02-03': { done: { ai: 1 } }, '2026-02-04': { done: { ai: 1 } }, '2026-02-05': { done: { ai: 1 } } }, claims: { '2026-02-03:3': { treat: 'x' } } };
+  Q.days['2026-02-02'] = { done: { ai: 1 } }; assert.equal(E.dueClaims(Q, E.streak(Q, '2026-02-05')).length, 0);
+});
+test('resume point', () => { const at = (p, dur, x) => E.resumeAt({ prog: { v: { p, dur, ...x } } }, 'v'); assert.equal(at(300, 900), 296); assert.equal(at(5, 900), 0); assert.equal(at(880, 900), 0); assert.equal(at('bad', 900), 0); assert.equal(E.resumeAt({ prog: {} }, 'v'), 0); });

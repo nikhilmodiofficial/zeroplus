@@ -5,7 +5,7 @@ const S = new Proxy({}, { get: (_, k) => DB.S[k], set: (_, k, v) => { DB.S[k] = 
 const GROUND = { din: '#eff1f6', raat: '#0a0f1a' }; const POP = ['#ff7647', '#ffffff'];
 const thumb = (id, q = 'hqdefault') => `https://i.ytimg.com/vi/${encodeURIComponent(id)}/${q}.jpg`;
 const enc = encodeURIComponent; const link = (id) => `#/dekho/${enc(id)}`;
-let maps = [], route = '', world = null, sess = null, dayAtRender = '';
+let opening = false, maps = [], route = '', world = null, sess = null, dayAtRender = '';
 
 // ---------- look
 const LOOKS = ['raat', 'din', 'auto'];
@@ -38,6 +38,9 @@ function credit(g, secs, id) {
   if (g !== 'tp') pay(`t:${k}:${g}`, Math.floor(d.t[g] / 60) * mult(), 'Learning time');
   let hit = null; if (S.active.includes(g) && !d.done[g] && d.t[g] >= target(g)) { d.done[g] = now(); pay(`g:${k}:${g}`, 20 * mult(), 'Daily goal reached'); hit = 'goal'; if (S.active.every((x) => d.done[x])) { pay(`f:${k}`, 30 * mult(), 'Both goals complete'); hit = 'full'; } }
   DB.save(true); return hit;
+}
+function topUp() { // time from two devices can add up to a finished goal that neither saw on its own
+  const d = day(); if (!d) return; let ch = false; for (const g of S.active) if (!d.done?.[g] && (d.t?.[g] || 0) >= target(g)) { (d.done ||= {})[g] = now(); pay(`g:${today()}:${g}`, 20 * mult(), 'Daily goal reached'); ch = true; } if (ch) { if (S.active.length && S.active.every((x) => d.done[x])) pay(`f:${today()}`, 30 * mult(), 'Both goals complete'); DB.save(true); }
 }
 function markDone(id, v = true) { const p = (S.prog[id] ||= { p: 0, w: 0 }); p.ts = now(); p.d = v ? now() : 0; if (v) p.p = 0; const h = DB.find(id); if (v && h?.t) S.seen[h.t.id] = today(); DB.save(true); }
 const st = () => E.streak(DB.S, today()); const pendingBox = () => { const d = day(); return d ? S.active.find((g) => d.done?.[g] && !d.box?.[g]) : null; };
@@ -87,7 +90,7 @@ function plate(g, i) {
   const x = DB.find(s.id), p = S.prog[s.id]; const sw = (day().plan[g] || []).filter((q) => q.x).length;
   return `<article class="plate ${done ? 'ok' : ''}" style="--c:${DB.goalColor(g)};--i:${i}" data-i="${i}"><a class="pic" href="${link(s.id)}" data-dive="${i}" tabindex="-1" aria-hidden="true">${pic(x)}</a>
     <div class="ptxt"><p class="phead">${head}</p><h2><a href="${link(s.id)}" data-dive="${i}">${esc(x.title)}</a></h2><p class="meta">${meta(x, p)}</p>${b}</div>
-    <div class="pact"><a class="btn go" href="${link(s.id)}" data-dive="${i}" aria-label="${p?.w > 45 ? 'Resume' : 'Start'}: ${esc(x.title)}">${I(x.art ? 'book-open' : 'play')}${p?.w > 45 ? 'Resume' : done ? 'More' : 'Start'}</a>${sw < 2 ? `<button class="icon" data-act="swap" data-id="${g}" aria-label="${esc(G.n)}: swap this one" title="Swap, ${2 - sw} left today">${I('shuffle')}</button>` : ''}</div></article>`;
+    <div class="pact"><a class="btn go" href="${link(s.id)}" data-dive="${i}" aria-label="${p?.w > 45 ? 'Resume' : 'Start'}${!x.art && E.resumeAt(DB.S, s.id) ? ` at ${clock(p.p)}` : ''}: ${esc(x.title)}">${I(x.art ? 'book-open' : 'play')}${!x.art && E.resumeAt(DB.S, s.id) ? `Resume ${clock(p.p)}` : p?.w > 45 ? 'Resume' : done ? 'More' : 'Start'}</a>${sw < 2 ? `<button class="icon" data-act="swap" data-id="${g}" aria-label="${esc(G.n)}: swap this one" title="Swap, ${2 - sw} left today">${I('shuffle')}</button>` : ''}</div></article>`;
 }
 const pic = (x) => (x.art ? `<span class="paper">${esc(x.ch)}</span>` : `<img src="${thumb(x.id)}" alt="" loading="lazy" width="320" height="180">`);
 const meta = (x, p) => [x.art ? 'Article' : '', x.known ? (p?.p > 45 && !x.art ? `${fmt(x.secs - p.p)} left` : fmt(x.secs)) : '', x.ch].filter(Boolean).map((m) => `<span>${esc(m)}</span>`).join('');
@@ -133,7 +136,7 @@ async function mountWorld(isOpen) {
 }
 
 // ---------- goals
-const totals = (g) => { let n = 0, d = 0, s = 0; const seen = new Set(); for (const t of DB.tracksOf(g)) for (const it of t.i) { if (seen.has(it[0])) continue; seen.add(it[0]); n++; s += it[2] || 0; if (E.isDone(DB.S, it[0])) d++; } return { n, d, s }; };
+const totals = (g) => { let n = 0, d = 0, s = 0; const seen = new Set(); for (const t of DB.tracksOf(g)) for (const it of t.i) { if (seen.has(it[0]) || S.prog[it[0]]?.dead) continue; seen.add(it[0]); n++; s += it[2] || 0; if (E.isDone(DB.S, it[0])) d++; } return { n, d, s }; };
 const ring = (f) => `<svg class="ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="19"/><circle class="f" cx="24" cy="24" r="19" pathLength="100" stroke-dasharray="${Math.max(f * 100, 0)} 100"/></svg>`;
 const slider = (g, v, max = 120) => `<label class="mins"><span class="sr">${esc(DB.goal(g)?.n)}: minutes per day</span><input type="range" min="5" max="${max}" step="5" value="${v}" data-mins="${g}" style="--f:${(v - 5) / (max - 5)}"><output>${v} min</output></label>`;
 const goalItems = (g) => { const G = DB.goal(g); const seen = new Set(), L = []; const tr = DB.tracksOf(g); for (const m of [...(G?.m || []), { id: 'extra' }]) { const from = L.length; for (const t of tr) if (t.m === m.id) for (const it of t.i) { if (seen.has(it[0])) continue; seen.add(it[0]); const p = S.prog[it[0]]; L.push({ id: it[0], n: it[1], s: it[2] || 0, v: E.isDone(DB.S, it[0]) ? 1 : p?.w > 45 ? 0.5 : 0, m: m.id }); } if (L.length > from) (L.sec ||= {})[m.id] = [from, L.length]; } return L; };
@@ -220,21 +223,29 @@ async function watch(id, q) {
   const g = x.g, G = DB.goal(g); const p = S.prog[id]; const ix = x.t ? x.t.i.findIndex((i) => i[0] === id) : -1; const nt = S.notes.filter((n) => n.id0 === id);
   main.innerHTML = `<div class="room" style="--c:${DB.goalColor(g)}">${x.art ? '' : `<img class="amb" src="${thumb(id)}" alt="">`}<div class="rtop"><a class="back" href="#/">${I('arrow-left')}Today</a><p class="gleft" id="gleft"></p></div>
   <div class="rgrid"><div class="screen" id="screen">${x.art ? article(x) : `<div class="load"><span class="sr">Loading video</span></div>`}</div>
-  <div class="info"><h1 tabindex="-1" id="ttl">${esc(x.title)}</h1><p class="meta">${meta(x, p)}${x.t?.o === 'seq' && ix >= 0 ? `<span>${esc(x.t.n)}: ${ix + 1} / ${x.t.i.length}</span>` : ''}</p>
+  <div class="info"><h1 tabindex="-1" id="ttl">${esc(x.title)}</h1><p class="meta">${meta(x, p)}${x.t?.o === 'seq' && ix >= 0 ? `<span>${esc(x.t.n)}: ${ix + 1} / ${x.t.i.length}</span>` : ''}</p><p class="resume"><span id="rs"></span><button class="link" id="far" data-act="far" hidden></button></p>
     <div class="row"><button class="btn" data-act="done" data-id="${esc(id)}">${I('check')}<span>${E.isDone(DB.S, id) ? 'Done' : 'Mark done'}</span></button><button class="icon heart ${DB.on('likes', id) ? 'on' : ''}" data-act="like" data-id="${esc(id)}" aria-pressed="${DB.on('likes', id)}" aria-label="Like">${I('heart')}</button><button class="icon ${DB.on('later', id) ? 'on' : ''}" data-act="later" data-id="${esc(id)}" aria-pressed="${DB.on('later', id)}" aria-label="Watch later">${I('bookmark')}</button><a class="icon" href="${x.art ? esc(id) : `https://www.youtube.com/watch?v=${esc(id)}`}" target="_blank" rel="noopener" data-act="ext" aria-label="${x.art ? 'Open in a new tab' : 'Open on YouTube'}">${I('external-link')}</a><button class="icon" data-act="nah" data-id="${esc(id)}" aria-label="Not for me, don’t show again" title="Not for me">${I('thumbs-down')}</button></div></div>
   <aside class="side"><div class="timer"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle id="arc" class="f" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="0 100"/></svg><p><b id="tleft" role="timer"></b><span id="tsub"></span></p></div>
     <form id="nf"><label for="nt">Your takeaway, in one line</label><textarea id="nt" rows="3" maxlength="600" placeholder="In your own words"></textarea><div class="row"><button class="btn">Save, +10</button>${x.art ? '' : '<span class="small" id="nat"></span>'}</div></form><ul class="notes" id="nl">${nt.map(noteLi).join('')}</ul></aside>
   <div class="why" id="why"></div></div></div>`;
   sess = { id, g, x, art: x.art, pl: null, was: false, hit: null, t: setInterval(tick, 1000), grace: false }; sess.m = newMeter(sess); sess.m.set({ visible: !document.hidden }); claimTab(sess); paint(); $('#nf').onsubmit = note;
-  const at = Number(q?.get('t')) || (E.isDone(DB.S, id) ? 0 : Math.max(0, (p?.p || 0) - 4));
-  if (!x.art) { if (g === 'tp' && used('tp') >= tpBudget()) tpOver(); else startVideo(at); why(id, sess); }
+  if (!x.art) { if (g === 'tp' && used('tp') >= tpBudget()) tpOver(); else startVideo(Number(q?.get('t')) || 0); why(id, sess); }
 }
 const noteLi = (n) => `<li>${n.at ? `<button class="link" data-act="seek" data-id="${Math.floor(n.at)}">${clock(n.at)}</button>` : ''}<p>${esc(n.txt)}</p></li>`;
 const article = (x) => `<div class="art"><p class="paper big">${esc(x.ch)}</p><p id="astate">This opens on the publisher’s site. Your reading time is added when you come back.</p><a class="btn big" href="${esc(x.id)}" target="_blank" rel="noopener" data-act="read">${I('book-open')}Start reading</a></div>`;
-async function startVideo(at) {
-  const my = sess; const scr = $('#screen'); if (!scr) return; scr.innerHTML = '<div class="load"></div>';
-  try { my.pl = await PL.mount(scr, my.id, at, { ready: (i) => learn(my, i), state: (s, i) => { if (sess !== my) return; my.m.set({ playing: s === 1 }); settle(my); learn(my, i); if (s === 0) finish(my); }, fail: (c) => { if (sess === my) videoFail(c); } }); if (sess !== my) my.pl?.destroy(); } catch { if (sess === my) videoFail('net'); }
+async function startVideo(note = 0) { // note: opened from a note, so look there without losing the real place
+  const my = sess; const scr = $('#screen'); if (!scr) return; scr.innerHTML = '<div class="load"></div>'; await DB.freshen(); if (sess !== my || !$('#screen')) return;
+  const at = note || E.resumeAt(DB.S, my.id); Object.assign(my, { at, sure: at < 10, since: 0, calm: 10, lp: at, lt: now(), look: note > 0 && note < (S.prog[my.id]?.p || 0) }); if (at && !note) $('#rs').innerHTML = `<span>Resumed at ${clock(at)}</span><button class="link" data-act="over">Start over</button>`;
+  try { const pl = await PL.mount(scr, my.id, at, { ready: (i) => learn(my, i), state: (s, i) => { if (sess !== my) return; my.m.set({ playing: s === 1 }); settle(my); learn(my, i); if (s === 0) finish(my); }, fail: (c) => { if (sess === my) videoFail(c); } }); if (sess !== my) pl?.destroy(); else my.pl = pl; } catch { if (sess === my) videoFail('net'); }
 }
+// Remembers the exact place, every second, with no button to press. A glance elsewhere is not a new place: after a jump, ten seconds of real watching make it one.
+function keep(s) {
+  const pos = s.pl?.pos() || 0; if (!pos) return; const t = now(), on = s.pl.playing();
+  if (!s.sure) { if (pos >= s.at - 8) s.sure = true; else { if (!on) return; if (!s.since) { s.since = t; s.pl.seek(s.at); } if (t - s.since < 8000) return; s.sure = true; } s.lp = pos; s.lt = t; } // the player ignored the start time: put it right before saving anything
+  const el = ((t - s.lt) / 1000) * (s.pl.rate() || 1), mv = pos - s.lp; s.lp = pos; s.lt = t; if (Math.abs(mv) > 20 && (mv < 0 || mv > el + 5)) s.calm = 0; else if (mv > 0) s.calm += mv; if (s.calm < 10 || pos < 3) return;
+  const p = (S.prog[s.id] ||= { p: 0, w: 0 }); if (s.look && pos <= (p.p || 0)) return far(s, pos); s.look = false; if (Math.abs((p.p || 0) - pos) < 0.2) return far(s, pos); p.p = pos; p.ts = t; p.far = Math.max(p.far || 0, pos); DB.save(true); far(s, pos);
+}
+function far(s, pos) { const b = $('#far'); if (!b) return; const p = S.prog[s.id], f = Math.max(p?.far || 0, s.look ? p?.p || 0 : 0), show_ = f > pos + 60 && !E.isDone(DB.S, s.id); b.hidden = !show_; if (show_ && b.dataset.id !== String(Math.floor(f))) { b.dataset.id = Math.floor(f); b.textContent = `Jump to ${clock(f)}, the furthest you got`; } }
 function learn(my, i) { if (sess !== my) return; const p = (S.prog[my.id] ||= { p: 0, w: 0, ts: now() }); let ch = false; if (i.dur > 0 && Math.abs((p.dur || 0) - i.dur) > 2) { p.dur = Math.round(i.dur); ch = true; } if (i.title && (my.x.title === 'Video' || /^Video \d+$/.test(my.x.title))) { p.t = i.title.slice(0, 200); my.x.title = p.t; $('#ttl').textContent = p.t; document.title = p.t; ch = true; } if (ch) DB.save(true); }
 function videoFail(c) {
   const scr = $('#screen'); if (!scr) return; const net = c === 'net' || c === 'slow'; const gone = c === 100 || c === 2; sess.pl?.destroy(); sess.pl = null; if (gone) { (S.prog[sess.id] ||= { p: 0, w: 0 }).dead = 1; DB.save(true); }
@@ -246,20 +257,24 @@ async function why(id, my) {
 }
 function newMeter(s) { return createMeter({ pos: () => s.pl?.pos() || 0, rate: () => s.pl?.rate() || 1, onTime: (dt) => { s.hit = credit(s.g, dt, s.id) || s.hit; } }); }
 function settle(s) { // after time was added: save position, pay out, stop Time Pass on the dot
-  if (sess !== s) return; const pos = s.pl?.pos() || 0; const p = S.prog[s.id]; if (p && pos > 0) p.p = pos;
+  if (sess !== s) return; keep(s); const pos = s.pl?.pos() || 0; const p = S.prog[s.id];
   if (p?.dur && pos > p.dur * 0.93 && !p.d && p.w > Math.min(60, p.dur * 0.3)) { p.d = now(); DB.save(true); const b = $('[data-act=done] span'); if (b) b.textContent = 'Done'; }
   if ($('#nat')) $('#nat').textContent = `Pins to ${clock(pos)}`; paint(); const h = s.hit; s.hit = null; if (h) reward(s.g, h); if (s.g === 'tp' && !s.grace && s.pl && used('tp') >= tpBudget()) tpOver();
 }
-function tick() { const s = sess; if (!s) return; if (s.away) { if (!document.hidden && document.hasFocus()) back(); return; } if (!s.pl) return; const pl = s.pl.playing(); if (pl !== s.was) { s.was = pl; s.m.set({ playing: pl }); } if (s.m.flush() > 0) settle(s); }
+function tick() { const s = sess; if (!s) return; if (s.away) { if (!document.hidden && document.hasFocus()) back(); return; } if (!s.pl) return; const pl = s.pl.playing(); if (pl !== s.was) { s.was = pl; s.m.set({ playing: pl }); } if (s.m.flush() > 0) settle(s); else keep(s); }
 // only one tab may count at a time
 function claimTab(s) { if (!navigator.locks) return; s.m.set({ owner: false }); s.ac = new AbortController(); navigator.locks.request('zp-watch', { signal: s.ac.signal }, () => { s.m.set({ owner: true }); return new Promise((r) => { s.free = r; }); }).catch(() => {}); }
 function paint() { const s = sess; if (!s || !$('#arc')) return; const T = target(s.g), u = used(s.g), L = Math.max(0, T - u); const act_ = S.active.includes(s.g) || s.g === 'tp'; $('#arc').setAttribute('stroke-dasharray', `${Math.min(100, (u / Math.max(T, 60)) * 100)} 100`); $('#tleft').textContent = act_ && L > 0 ? clock(L) : clock(u); $('#tsub').textContent = act_ && L > 0 ? 'left today' : 'today'; $('#gleft').textContent = DB.goal(s.g)?.n || ''; }
-function away() { const s = sess; if (!s) return; s.m.set({ playing: false }); s.pl?.pause(); s.away = now(); const a = $('#astate'); if (a) a.textContent = 'Reading. Your time is running.'; }
-function back() { const s = sess; if (!s?.away) return; const el = (now() - s.away) / 1000; if (el < 4) return; s.away = 0; const cap = Math.min(45 * 60, s.x.secs ? s.x.secs * 1.6 : 1200); const add = Math.min(el, cap); if (add < 20) { const a = $('#astate'); if (a) a.textContent = 'That was quick. Nothing added yet.'; return; } const hit = credit(s.g, add, s.id); const a = $('#astate'); if (a) a.textContent = `${fmt(add)} added. Finished? Mark it done below.`; toast(`${fmt(add)} added.`); paint(); bar(); if (hit) reward(s.g, hit); }
+const awayCap = (x) => Math.min(45 * 60, x.secs ? x.secs * 1.6 : 1200);
+function lostAway() { // the phone closed this page while he was reading: count it, unless it was too long to be sure
+  let a = null; try { a = JSON.parse(localStorage.getItem('zp-away')); localStorage.removeItem('zp-away'); } catch {} if (!a || !DB.find(a.id) || !DB.goal(a.g)) return; const el = (now() - a.at) / 1000; if (!(el >= 20 && el <= a.cap) || E.dayKey(a.at) !== today()) return; credit(a.g, el, a.id); toast(`${fmt(el)} of reading added.`); render(true);
+}
+function away() { const s = sess; if (!s) return; s.m.set({ playing: false }); s.pl?.pause(); s.away = now(); try { localStorage.setItem('zp-away', JSON.stringify({ id: s.id, g: s.g, at: s.away, cap: awayCap(s.x) })); } catch {} const a = $('#astate'); if (a) a.textContent = 'Reading. Your time is running.'; }
+function back() { const s = sess; if (!s?.away) return; const el = (now() - s.away) / 1000; if (el < 4) return; s.away = 0; try { localStorage.removeItem('zp-away'); } catch {} const cap = awayCap(s.x); const add = Math.min(el, cap); if (add < 20) { const a = $('#astate'); if (a) a.textContent = 'That was quick. Nothing added yet.'; return; } const hit = credit(s.g, add, s.id); const a = $('#astate'); if (a) a.textContent = `${fmt(add)} added. Finished? Mark it done below.`; toast(`${fmt(add)} added.`); paint(); bar(); if (hit) reward(s.g, hit); }
 function finish(s) { s.m.set({ playing: false }); markDone(s.id); const b = $('[data-act=done] span'); if (b) b.textContent = 'Done'; bar(); after(); }
 function after() { const s = sess; if (!s || $('dialog[open]')) return; const scr = $('#screen'); if (!scr) return; s.m.set({ playing: false }); s.pl?.destroy(); s.pl = null; const L = target(s.g) - used(s.g); const its = goalItems(s.g), ix = its.findIndex((x) => x.id === s.id), dn = its.filter((x) => x.v === 1).length; scr.innerHTML = `<div class="art plus1"><div class="zbox"><canvas class="zc" id="zp1" aria-hidden="true"></canvas><p class="zread"><b>+1</b><span>${count(dn)} of ${count(its.length)}</span></p></div><div><p class="big"><b>One more learned.</b></p><p>${L > 0 && (S.active.includes(s.g) || s.g === 'tp') ? `${fmt(L)} left in this goal.` : 'You’ve hit today’s time.'}</p><div class="row"><button class="btn big" data-act="next">Next surprise</button><a class="btn ghost" href="#/">Back to today</a></div></div></div>`; maps.push(zeroMap($('#zp1'), its, DB.goalColor(s.g), { pop: ix })); setTimeout(() => sfx.plus(), calm() ? 0 : 900); }
-function tpOver() { const s = sess; s.pl?.pause(); const at = s.pl?.pos() || 0; if (s.pl) { (S.prog[s.id] ||= { p: 0, w: 0 }).p = at; } s.m.set({ playing: false }); s.pl?.destroy(); s.pl = null; const g = S.active.find((g) => !day()?.done?.[g]); $('#screen').innerHTML = `<div class="art"><p class="big"><b>Time Pass is up.</b></p><p>${g ? `Finish ${esc(DB.goal(g)?.n)} to earn 5 more minutes.` : 'A fresh lot arrives tomorrow.'}</p><div class="row">${g ? `<button class="btn" data-act="gogoal" data-id="${g}">Start ${esc(DB.goal(g)?.n)}</button>` : ''}<button class="btn ghost" data-act="grace">Let me finish this one</button></div></div>`; }
-function endSession() { if (!sess) return; clearInterval(sess.t); sess.m.set({ playing: false }); sess.free?.(); sess.ac?.abort(); if (sess.pl) { const p = sess.pl.pos(); if (p > 0 && S.prog[sess.id] && !E.isDone(DB.S, sess.id)) { S.prog[sess.id].p = p; DB.save(true); } sess.pl.destroy(); } sess = null; DB.flush(); }
+function tpOver() { const s = sess; keep(s); s.pl?.pause(); s.m.set({ playing: false }); s.pl?.destroy(); s.pl = null; const g = S.active.find((g) => !day()?.done?.[g]); $('#screen').innerHTML = `<div class="art"><p class="big"><b>Time Pass is up.</b></p><p>${g ? `Finish ${esc(DB.goal(g)?.n)} to earn 5 more minutes.` : 'A fresh lot arrives tomorrow.'}</p><div class="row">${g ? `<button class="btn" data-act="gogoal" data-id="${g}">Start ${esc(DB.goal(g)?.n)}</button>` : ''}<button class="btn ghost" data-act="grace">Let me finish this one</button></div></div>`; }
+function endSession() { if (!sess) return; clearInterval(sess.t); sess.m.set({ playing: false }); sess.free?.(); sess.ac?.abort(); if (sess.pl) { keep(sess); sess.pl.destroy(); } sess = null; DB.flush(); }
 function note(e) { e.preventDefault(); const t = $('#nt').value.trim(); if (!t) { $('#nt').focus(); return; } const s = sess; const n = { id: uid(), id0: s.id, title: s.x.title, txt: t, ts: now(), at: s.pl?.pos() > 5 ? s.pl.pos() : 0 }; S.notes.push(n); pay(`n:${today()}:${s.id}`, 10 * mult(), 'Wrote a takeaway'); DB.save(true); $('#nt').value = ''; $('#nl').insertAdjacentHTML('afterbegin', noteLi(n)); toast('Saved. I’ll ask you about it in a few days.'); bar(); }
 
 // ---------- rewards
@@ -293,12 +308,12 @@ const missing = () => { main.innerHTML = `<header class="head"><h1 tabindex="-1"
 // ---------- actions
 function nextUp() { const g = sess?.g || 'tp'; if (g === 'tp') { const d = day(); const s = d?.tp?.find((x) => live(x) && x.id !== sess?.id) || E.timePassPicks(DB.S, DB.tracksOf('tp'), now())[0]; return s && (location.hash = link(s.id)); } if (!day()?.open) openDay(); const P = day().plan[g]; let s = P ? slotFor(g) : E.pickFor(DB.S, DB.tracksOf(g), today(), 20, Math.random, { avoid: [sess.id] })[0]; if (s?.id === sess?.id && P) { P.find((q) => q.id === s.id).x = 1; s = slotFor(g); } if (s) location.hash = link(s.id); else location.hash = '#/'; }
 const act = {
-  open() {
-    const T = world, b = $('#open'); if (!b || b.disabled) return; b.disabled = true; openDay(); const d = day(); const gold = d.gold; const lit = () => { if (gold) FX.burst(innerWidth * 0.3, innerHeight * 0.45, ['#ffc24d', '#ffe9a8', '#fff'], 80); };
+  async open() {
+    const T = world, b = $('#open'); if (!b || b.disabled) return; b.disabled = true; const T0 = now(); const quiet = !T || calm(); if (!quiet) { sfx.charge(); T.charge(); $('.hero').classList.add('charging'); } opening = true; await DB.freshen(1500); opening = false; if (route || T !== world) return; openDay(); const d = day(); const gold = d.gold; const lit = () => { if (gold) FX.burst(innerWidth * 0.3, innerHeight * 0.45, ['#ffc24d', '#ffe9a8', '#fff'], 80); };
     if (!T || calm()) { sfx.open(gold); home(); bar(); $('#h')?.focus({ preventScroll: true }); return lit(); }
-    sfx.charge(); T.charge(); $('.hero').classList.add('charging'); setTimeout(() => { // the same scene keeps running, only the words change
+    setTimeout(() => { // the same scene keeps running, only the words change
       if (route || T !== world) return; if (gold) T.gild(); sfx.open(gold); const h = $('.hero'); h.classList.remove('charging'); h.classList.add('is-open'); $('.say').innerHTML = `<h1 id="h" tabindex="-1">${words(gold ? 'It’s a double day.' : 'Here’s your set.')}</h1><p class="lead">${gold ? 'Every point counts twice today. It doesn’t happen often.' : 'Every minute you learn turns dots into pluses.'}</p><div class="plates" id="plates">${plates()}</div>`; T.open(); T.layout(); $('.under').innerHTML = recall() + teaser() + ladder(st()) + resume(); $('#h').focus({ preventScroll: true }); lit();
-    }, 880);
+    }, Math.max(0, 880 - (now() - T0)));
   },
   swap(e) { const g = e.dataset.id, s = slotFor(g); if (s) { s.x = 1; DB.save(true); } const p = e.closest('.plate'); const i = Number(p.dataset.i); p.outerHTML = plate(g, i); $(`.plate[data-i="${i}"] .btn`)?.focus(); world?.nudge(); sfx.tap(); },
   retp() { const d = day(); d.tpn = (d.tpn || 0) + 1; d.tp = E.timePassPicks(DB.S, DB.tracksOf('tp'), today() + d.tpn); DB.save(true); $('.plate.tpp').outerHTML = tpPlate(S.active.length); $('[data-act=retp]')?.focus(); sfx.tap(); },
@@ -322,7 +337,7 @@ const act = {
   done(e) { const id = e.dataset.id; if (E.isDone(DB.S, id)) { markDone(id, false); $('span', e).textContent = 'Mark done'; return; } const p = S.prog[id]; markDone(id); $('span', e).textContent = 'Done'; const r = e.getBoundingClientRect(); FX.burst(r.left + 40, r.top, [DB.goalColor(sess.g), '#ffffff'], 20); bar(); after(); },
   like(e) { const v = DB.flip('likes', e.dataset.id); e.classList.toggle('on', v); e.setAttribute('aria-pressed', v); sfx.tap(); }, later(e) { const v = DB.flip('later', e.dataset.id); e.classList.toggle('on', v); e.setAttribute('aria-pressed', v); toast(v ? 'Saved. Find it in Time Pass under Watch later.' : 'Removed.'); },
   nah(e) { DB.flip('no', e.dataset.id); toast('Got it. You won’t see that again.', ['Undo', 'unnah', e.dataset.id]); nextUp(); }, unnah(e) { if (DB.on('no', e.dataset.id)) DB.flip('no', e.dataset.id); $('#toast').classList.remove('on'); },
-  read: () => away(), ext: () => away(), retry: () => startVideo(S.prog[sess.id]?.p || 0), grace() { sess.grace = true; startVideo(S.prog[sess.id]?.p || 0); }, gogoal(e) { if (!day()?.open) openDay(); const s = slotFor(e.dataset.id); location.hash = s ? link(s.id) : '#/'; }, seek: (e) => sess?.pl?.seek(Number(e.dataset.id)),
+  read: () => away(), ext: () => away(), retry: () => startVideo(), grace() { sess.grace = true; startVideo(); }, far(e) { sess.look = false; sess.pl?.seek(Number(e.dataset.id) - 4); }, over() { const s = sess, p = S.prog[s.id]; if (!s.pl || !p) return; const was = p.p; p.p = 0; p.ts = now(); Object.assign(s, { look: false, calm: 10, lp: 0, lt: now() }); s.pl.seek(0); $('#rs').innerHTML = `<span>Started over</span><button class="link" data-act="unover" data-id="${Math.floor(was)}">Undo</button>`; DB.save(true); }, unover(e) { const at = Number(e.dataset.id); Object.assign(sess, { calm: 10, lp: at, lt: now() }); sess.pl?.seek(at - 4); $('#rs').innerHTML = ''; }, gogoal(e) { if (!day()?.open) openDay(); const s = slotFor(e.dataset.id); location.hash = s ? link(s.id) : '#/'; }, seek(e) { const s = sess, t = Number(e.dataset.id); if (!s?.pl) return; keep(s); s.look = t < (S.prog[s.id]?.p || 0); s.pl.seek(t); },
   delnote(e) { const id = e.dataset.id; S.gone[id] = 1; S.notes = S.notes.filter((n) => n.id !== id); DB.save(true); e.closest('li').remove(); }, goto: (e) => { $('#toast').classList.remove('on'); location.hash = `#/goals/${e.dataset.id}`; },
   sound(e) { const v = !soundOn(); setSound(v); e.setAttribute('aria-pressed', v); e.innerHTML = `${I(v ? 'volume-2' : 'volume-x')}Sound ${v ? 'on' : 'off'}`; if (v) sfx.plus(); },
   me: account, syncnow: () => DB.sync(), lock: () => ask('Lock private playlists?', 'They leave this device until you unlock them again. Your progress stays.', 'Lock', () => { DB.lock(); render(); }),
@@ -356,9 +371,9 @@ let first = true;
 async function go() { await render(); if (!first) $('#main h1')?.focus({ preventScroll: true }); first = false; }
 addEventListener('hashchange', () => { if (dlg.open) { dlgDone = null; dlg.close(); } go(); }); addEventListener('resize', pill);
 addEventListener('zp-sync', () => { me(); for (const q of ['#syncline', '#syncline2']) { const x = $(q); if (x) x.textContent = syncText(); } });
-DB.onChange(() => { bar(); if (!sess && !dlg.open && !document.activeElement?.matches('input,textarea,select') && !document.body.classList.contains('diving')) render(true); });
+DB.onChange(() => { topUp(); bar(); if (!sess && !opening && !dlg.open && !document.activeElement?.matches('input,textarea,select') && !document.body.classList.contains('diving')) render(true); });
 document.addEventListener('visibilitychange', () => { sess?.m.set({ visible: !document.hidden }); if (document.hidden) { DB.flush(); if (DB.user()) DB.sync(); } else { if (sess?.away) back(); else if (!sess && DB.user()) DB.sync(); roll(); } });
-addEventListener('focus', () => sess?.away && back()); addEventListener('pagehide', () => { sess?.m.set({ visible: false }); if (sess?.pl) { const p = sess.pl.pos(); if (p && S.prog[sess.id]) S.prog[sess.id].p = p; DB.save(true); } DB.flush(); });
+addEventListener('focus', () => sess?.away && back()); addEventListener('pagehide', () => { sess?.m.set({ visible: false }); if (sess?.pl) keep(sess); DB.flush(); });
 function roll() { applyLook(); if (!route && dayAtRender && dayAtRender !== today() && !dlg.open) go(); } setInterval(roll, 60000);
 addEventListener('pageshow', () => sess?.m.set({ visible: !document.hidden }));
 addEventListener('offline', () => toast('You’re offline. Progress is still being saved.'));
@@ -370,5 +385,5 @@ addEventListener('offline', () => toast('You’re offline. Progress is still bei
   S.active = S.active.filter((g) => DB.goal(g)); if (parse().p.startsWith('dekho')) await DB.loadHT().catch(() => {}); await go(); document.documentElement.classList.add('ready');
   if (DB.broken) toast('Your saved data was damaged, so the last backup was restored.'); if (!DB.storageOk) toast('This browser is blocking storage. Progress won’t be saved.');
   const q = new URLSearchParams(location.search); const add = [q.get('add'), q.get('text'), q.get('title')].map((x) => x?.match(/https?:\/\/\S+/)?.[0]).find(Boolean); if (add || q.has('add')) { history.replaceState(null, '', location.pathname + location.hash); addForm(add || ''); }
-  navigator.storage?.persist?.().catch(() => {}); if (back === 'ok') toast(`Signed in as ${DB.user()?.email}.`); else if (back === 'bad') toast('Sign-in didn’t finish. Please try again.'); addEventListener('zp-auth', () => { me(); if (!sess && !dlg.open) render(true); }); if (DB.user()) DB.sync();
+  lostAway(); topUp(); addEventListener('zp-full', () => toast('This device is out of storage. Download a backup from Diary, then free up space.')); navigator.storage?.persist?.().catch(() => {}); if (back === 'ok') toast(`Signed in as ${DB.user()?.email}.`); else if (back === 'bad') toast('Sign-in didn’t finish. Please try again.'); addEventListener('zp-auth', () => { me(); if (!sess && !dlg.open) render(true); }); if (DB.user()) DB.sync();
 })();

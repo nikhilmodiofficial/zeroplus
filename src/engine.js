@@ -32,6 +32,8 @@ export function weighted(list, w, r) {
 }
 
 export const isDone = (S, id) => !!S.prog[id]?.d || !!S.prog[id]?.dead;
+// where to pick a video up: a few seconds before the last saved spot, or the start once it was all but finished
+export const resumeAt = (S, id) => { const p = S.prog[id]; const at = Number(p?.p) || 0; return at > 10 && !(p.dur && at > p.dur * 0.93) ? Math.max(0, at - 4) : 0; };
 export const isPartial = (S, id) => !isDone(S, id) && (S.prog[id]?.w || 0) > 45;
 export const duration = (S, it) => S.prog[it[0]]?.dur || it[2] || 900;
 export const left = (S, it) => {
@@ -43,8 +45,8 @@ export const left = (S, it) => {
 export function trackLast(S, id) { return S.seen[id] || null; }
 
 export function trackStats(S, t) {
-  let done = 0; for (const it of t.i) if (isDone(S, it[0])) done++;
-  return { done, total: t.i.length, started: done > 0 || t.i.some((it) => isPartial(S, it[0])) };
+  let done = 0, dead = 0; for (const it of t.i) if (S.prog[it[0]]?.dead) dead++; else if (isDone(S, it[0])) done++; // a removed video is neither learned nor waiting
+  return { done, total: t.i.length - dead, started: done > 0 || t.i.some((it) => isPartial(S, it[0])) };
 }
 
 export function nextItem(S, t, r, avoid = new Set()) {
@@ -135,26 +137,19 @@ export function timePassPicks(S, tracks, salt, n = 3) {
 
 // ---------- streak: derived from days, so it can never drift
 export const dayOk = (d) => !!d && Object.keys(d.done || {}).some((g) => g !== 'tp');
-export function streak(S, today) {
-  const start = S.created; let n = 0, k = today, from = null; const frozen = []; const used = {};
-  let pending = [];
-  if (!dayOk(S.days[k])) k = addDays(k, -1);
-  while (daysBetween(start, k) >= 0) {
-    if (dayOk(S.days[k])) { n++; from = k; frozen.push(...pending); pending = []; }
-    else {
-      const m = k.slice(0, 7); used[m] = (used[m] || 0) + 1;
-      if (used[m] > FREEZES_PER_MONTH) break;
-      pending.push(k);
-    }
-    k = addDays(k, -1);
+export function streak(S, today) { // walked forward: a third miss in a month ends the run, a freeze is only spent while there is a run to save
+  let n = 0, from = null, frozen = []; const used = {}; const first = Object.keys(S.days).filter((k) => dayOk(S.days[k]) && daysBetween(k, today) >= 0).sort()[0];
+  for (let k = first; k && daysBetween(k, today) >= 0; k = addDays(k, 1)) {
+    if (dayOk(S.days[k])) { n++; from ||= k; continue; } if (k === today || !n) continue;
+    const m = k.slice(0, 7); if ((used[m] || 0) < FREEZES_PER_MONTH) { used[m] = (used[m] || 0) + 1; frozen.push(k); } else { n = 0; from = null; frozen = []; }
   }
-  const mUsed = frozen.filter((f) => f.slice(0, 7) === today.slice(0, 7)).length;
-  return { n, from, frozen, freezesLeft: FREEZES_PER_MONTH - mUsed, todayDone: dayOk(S.days[today]) };
+  return { n, from, frozen, freezesLeft: FREEZES_PER_MONTH - (used[today.slice(0, 7)] || 0), todayDone: dayOk(S.days[today]) };
 }
 export function dueClaims(S, st) {
   if (!st.from) return [];
   const list = [...MILESTONES]; for (let x = 60; x <= st.n; x += 30) list.push(x);
-  return list.filter((m) => st.n >= m && !S.claims[`${st.from}:${m}`]).map((m) => ({ key: `${st.from}:${m}`, m }));
+  const had = (m) => Object.keys(S.claims).some((k) => { const [f, x] = k.split(':'); return +x === m && f >= st.from; }); // the start can move back when another device syncs: never pay twice
+  return list.filter((m) => st.n >= m && !had(m)).map((m) => ({ key: `${st.from}:${m}`, m }));
 }
 
 // ---------- points: a ledger keyed by reason, so sync can merge without double counting
@@ -167,6 +162,7 @@ export function mystery(r) { return weighted([[8, 34], [12, 26], [20, 20], [35, 
 export function mergeBy(a = {}, b = {}) { const o = {}; for (const d of new Set([...Object.keys(a), ...Object.keys(b)])) { o[d] = { ...a[d] }; for (const g in b[d] || {}) o[d][g] = Math.max(o[d][g] || 0, b[d][g]); } return o; }
 export function sumBy(by = {}) { const t = {}; for (const d in by) for (const g in by[d]) t[g] = (t[g] || 0) + by[d][g]; return t; }
 
+export const SETTINGS = ['active', 'tpMin', 'look', 'treats'];
 // ---------- merge two devices
 export function merge(a, b) {
   if (!a) return b; if (!b) return a;
@@ -175,7 +171,7 @@ export function merge(a, b) {
   for (const [k, v] of Object.entries(newer.prog)) {
     const p = o.prog[k]; if (!p) { o.prog[k] = v; continue; }
     const late = (v.ts || 0) >= (p.ts || 0) ? v : p;
-    o.prog[k] = { ...p, ...v, p: late.p, ts: late.ts, w: Math.max(p.w || 0, v.w || 0) };
+    o.prog[k] = { ...p, ...v, p: late.p, ts: late.ts, w: Math.max(p.w || 0, v.w || 0) }; const far = Math.max(p.far || 0, v.far || 0); if (far) o.prog[k].far = far;
     const d = late.d === 0 ? 0 : p.d || v.d; if (d) o.prog[k].d = d; else delete o.prog[k].d;
   }
   o.days = { ...older.days };
@@ -188,7 +184,12 @@ export function merge(a, b) {
   o.ledger = { ...older.ledger }; for (const k in newer.ledger) if (!o.ledger[k] || o.ledger[k].p < newer.ledger[k].p) o.ledger[k] = newer.ledger[k];
   // on/off flags carry the time they changed: +ts is on, -ts is off, the latest change wins
   for (const f of ['likes', 'later', 'no']) { const m = { ...(older[f] || {}) }; for (const [k, v] of Object.entries(newer[f] || {})) if (!m[k] || Math.abs(v) >= Math.abs(m[k])) m[k] = v; o[f] = m; }
-  o.claims = { ...older.claims, ...newer.claims }; o.gone = { ...older.gone, ...newer.gone };
+  o.claims = { ...older.claims }; for (const [k, v] of Object.entries(newer.claims)) { const u = v.used || o.claims[k]?.used; o.claims[k] = u ? { ...v, used: u } : v; }
+  o.hist = [...new Set([...(newer.hist || []), ...(older.hist || [])])].slice(0, 200);
+  // each setting carries the time it was changed, so a fresh phone or a busy tab can never overwrite choices made elsewhere
+  const x = newer.set || {}, y = older.set || {}; const pick = (f) => ((y[f] || 0) > (x[f] || 0) ? older : newer); for (const f of SETTINGS) o[f] = pick(f)[f]; o.mins = {}; for (const g of new Set([...Object.keys(older.mins || {}), ...Object.keys(newer.mins || {})])) o.mins[g] = pick('mins.' + g).mins?.[g] ?? newer.mins?.[g] ?? older.mins?.[g];
+  o.set = { ...y }; for (const f in x) o.set[f] = Math.max(o.set[f] || 0, x[f]);
+  o.gone = { ...older.gone, ...newer.gone };
   for (const f of ['redeemed', 'notes', 'added', 'goals', 'xm']) {
     const m = new Map(); for (const x of [...(older[f] || []), ...(newer[f] || [])]) if (!o.gone[x.id]) m.set(x.id, x); o[f] = [...m.values()];
   }

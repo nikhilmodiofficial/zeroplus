@@ -13,7 +13,7 @@ export const STREAK_TREATS = { 3: ['Movie night', 'Something sweet', 'Two guilt-
 export const GC = {'ai': '#74b5fe', 'pm': '#48cd91', 'career': '#19c4ef', 'story': '#fd879f', 'wisdom': '#d7ab28', 'sysd': '#b3a1fe', 'tech': '#14cbc3', 'phil': '#f59749', 'psych': '#eb8bd1', 'spirit': '#fd8e67', 'pod': '#96c257', 'tp': '#e3a42e'};
 const SPARE = ['#08c8d8', '#d493f0', '#b7b839', '#fe8b83', '#93adfe', '#71c975', '#f39946'];
 
-const def = () => ({ v: 1, at: 0, seed: Array.from(crypto.getRandomValues(new Uint8Array(9)), (x) => x.toString(36)).join(''), created: E.dayKey(), active: ['ai', 'pm'], mins: { ai: 30, pm: 25 }, tpMin: 20, goals: [], xm: [], added: [], prog: {}, days: {}, seen: {}, ledger: {}, redeemed: [], claims: {}, notes: [], gone: {}, likes: {}, later: {}, hist: [], no: {}, treats: TREATS, look: 'raat' });
+const def = () => ({ v: 1, at: 0, seed: Array.from(crypto.getRandomValues(new Uint8Array(9)), (x) => x.toString(36)).join(''), created: E.dayKey(), active: ['ai', 'pm'], mins: { ai: 30, pm: 25 }, tpMin: 20, goals: [], xm: [], added: [], prog: {}, days: {}, seen: {}, ledger: {}, redeemed: [], claims: {}, notes: [], gone: {}, likes: {}, later: {}, hist: [], no: {}, treats: TREATS, look: 'raat', set: {} });
 export let S = def();
 export const DEV = (() => { try { let d = localStorage.getItem('zp-dev'); if (!d) { d = Math.random().toString(36).slice(2, 8); localStorage.setItem('zp-dev', d); } return d; } catch { return 'x' + Math.random().toString(36).slice(2, 8); } })();
 export let storageOk = true, broken = false;
@@ -23,6 +23,7 @@ function valid(x) { return x && typeof x === 'object' && x.v === 1 && Array.isAr
 // Everything that enters (saved state, a restored backup, another device) passes through here, so views can trust ids, numbers and links.
 const ID = /^[\w-]{1,60}$/, num = (n, lo, hi, d = lo) => (Number.isFinite(+n) ? Math.min(hi, Math.max(lo, +n)) : d), str = (t, n = 300) => String(t ?? '').slice(0, n); const okItem = (u) => /^[\w-]{11}$/.test(u) || (/^https?:\/\/[^\s"<>]+$/i.test(u) && u.length < 2000);
 function clean(o) {
+  for (const k in o.set) o.set[k] = num(o.set[k], 0, 9e15, 0); for (const k in o.prog) { const p = o.prog[k]; if (!okItem(k) || !p || typeof p !== 'object') { delete o.prog[k]; continue; } for (const f of ['p', 'w', 'ts', 'dur', 'far', 'd']) if (f in p) p[f] = num(p[f], 0, 9e15, 0); if (p.t) p.t = str(p.t, 200); }
   o.active = [...new Set(o.active.filter((g) => ID.test(g)))].slice(0, 2); o.mins = Object.fromEntries(Object.entries(o.mins).filter(([g]) => ID.test(g)).map(([g, m]) => [g, num(m, 5, 240, 25)])); o.tpMin = num(o.tpMin, 0, 240, 20);
   const mini = (m) => ID.test(m?.id) && { ...m, id: m.id, n: str(m.n, 60) }; o.goals = o.goals.filter((g) => ID.test(g?.id)).map((g) => ({ ...g, n: str(g.n, 60), c: /^#[\da-f]{6}$/i.test(g.c) ? g.c : '#8fa3c4', m: (Array.isArray(g.m) ? g.m : []).map(mini).filter(Boolean) })); o.xm = o.xm.filter((m) => ID.test(m?.g)).map(mini).filter(Boolean);
   o.added = o.added.filter((a) => a && okItem(str(a.u, 2000)) && ID.test(a.g) && ID.test(a.m || 'extra') && ID.test(a.id)).map((a) => ({ ...a, t: str(a.t), c: str(a.c, 100), s: num(a.s, 0, 360000), k: a.k ? 1 : 0, ...(a.list ? { list: str(a.list, 70).replace(/[^\w-]/g, ''), listName: str(a.listName, 120) } : {}) }));
@@ -31,21 +32,23 @@ function clean(o) {
   o.notes = o.notes.filter((n) => ID.test(n?.id)).map((n) => ({ ...n, ts: num(n.ts, 0, 9e15, 0), at: num(n.at, 0, 1e6, 0) })); if (!o.treats.length) o.treats = TREATS; return o;
 }
 const strip = (x) => JSON.parse(JSON.stringify(x), (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v));
-export function normal(x) { x = strip(x); const d = def(); const o = { ...d, ...x }; for (const k in d) if (o[k] == null || typeof o[k] !== typeof d[k] || Array.isArray(o[k]) !== Array.isArray(d[k])) o[k] = d[k]; return clean(o); }
+const fields = (o) => [...E.SETTINGS.map((f) => [f, o[f]]), ...Object.entries(o.mins).map(([g, m]) => ['mins.' + g, m])].map(([f, v]) => [f, JSON.stringify(v)]);
+let snap = {}; const snapAll = () => { snap = Object.fromEntries(fields(S)); }; const stamp = () => { for (const [f, v] of fields(S)) if (snap[f] !== v) { (S.set ||= {})[f] = Date.now(); snap[f] = v; } };
+export function normal(x) { x = strip(x); const d = def(); const o = { ...d, ...x }; if (!x.set) { const b = Object.fromEntries(fields(d)); o.set = {}; try { for (const [f, v] of fields({ ...d, ...x })) if (b[f] !== v) o.set[f] = 1; } catch {} } /* saved before settings carried times: anything he changed outranks a default */ for (const k in d) if (o[k] == null || typeof o[k] !== typeof d[k] || Array.isArray(o[k]) !== Array.isArray(d[k])) o[k] = d[k]; return clean(o); }
 export function load() {
   try {
     const raw = localStorage.getItem(KEY); if (!raw) return;
     let x; try { x = JSON.parse(raw); } catch { x = null; }
     if (valid(x)) S = normal(x); else { localStorage.setItem(KEY + '-broken', raw); broken = true; const b = localStorage.getItem(KEY + '-backup'); try { const y = JSON.parse(b); if (valid(y)) S = normal(y); } catch {} }
-  } catch { storageOk = false; }
+  } catch { storageOk = false; } finally { snapAll(); }
 }
 let tSave = 0;
-function write() { clearTimeout(tSave); tSave = 0; try { localStorage.setItem(KEY, JSON.stringify(S)); storageOk = true; } catch { storageOk = false; } }
-export function save(quiet) { S.at = Date.now(); if (!tSave) tSave = setTimeout(write, 400); queueSync(); if (!quiet) subs.forEach((f) => f()); }
+function write() { clearTimeout(tSave); tSave = 0; try { localStorage.setItem(KEY, JSON.stringify(S)); storageOk = true; } catch { if (storageOk) { storageOk = false; dispatchEvent(new CustomEvent('zp-full')); } } }
+export function save(quiet) { S.at = Date.now(); stamp(); if (!tSave) tSave = setTimeout(write, 400); queueSync(); if (!quiet) subs.forEach((f) => f()); }
 export const flush = () => { if (tSave) write(); };
 export function backupDaily() { try { const k = KEY + '-backup-day', d = E.dayKey(); if (localStorage.getItem(k) !== d) { localStorage.setItem(KEY + '-backup', JSON.stringify(S)); localStorage.setItem(k, d); } } catch {} }
-addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { try { const x = JSON.parse(e.newValue); if (valid(x)) { S = normal(E.merge(S, normal(x))); subs.forEach((f) => f()); } } catch {} } });
-export function importState(txt) { const x = JSON.parse(txt); if (!valid(x)) throw new Error('bad'); S = normal(E.merge(S, normal(x))); save(); }
+addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { try { const x = JSON.parse(e.newValue); if (valid(x)) { S = normal(E.merge(S, normal(x))); snapAll(); index(); subs.forEach((f) => f()); } } catch {} } });
+export function importState(txt) { const x = JSON.parse(txt); if (!valid(x)) throw new Error('bad'); S = normal(E.merge(S, normal(x))); snapAll(); save(); }
 
 // ---------- content
 export let cat = { goals: [], tracks: [] }; let vault = null; export let ht = null;
@@ -61,7 +64,7 @@ export const spareColor = () => SPARE[S.goals.length % SPARE.length];
 export function index() {
   items.clear(); trackById.clear(); byGoal = {};
   const all = [...cat.tracks, ...(vault?.tracks || [])]; const groups = {};
-  for (const a of S.added) { const k = a.list ? `x-l-${a.list}` : `x-${a.g}-${a.m}`; (groups[k] ||= { id: k, g: a.g, m: a.m, n: a.list ? a.listName || 'Playlist' : 'Added by you', o: a.list ? 'seq' : 'pool', i: [], own: true }).i.push([a.u, a.t, a.s || 0, a.c || '', a.k, a.id]); }
+  const real = new Set(goals().map((g) => g.id)); for (const a0 of S.added) { const a = real.has(a0.g) ? a0 : { ...a0, g: 'tp', m: 'extra' }; /* its goal was deleted elsewhere: Time Pass keeps it */ const k = a.list ? `x-l-${a.list}` : `x-${a.g}-${a.m}`; (groups[k] ||= { id: k, g: a.g, m: a.m, n: a.list ? a.listName || 'Playlist' : 'Added by you', o: a.list ? 'seq' : 'pool', i: [], own: true }).i.push([a.u, a.t, a.s || 0, a.c || '', a.k, a.id]); }
   for (const t of [...all, ...Object.values(groups)]) { const v = { ...t, i: t.i.filter((x) => !(S.no[x[0]] > 0)) }; if (!v.i.length) continue; trackById.set(t.id, v); (byGoal[t.g] ||= []).push(v); for (const it of v.i) if (!items.has(it[0]) || t.own) items.set(it[0], { it, t: v }); }
 }
 export const tracksOf = (g) => byGoal[g] || [];
@@ -106,15 +109,17 @@ async function rpc(fn, body) {
 }
 function queueSync() { dirty = true; if (A.user() && !tSync) tSync = setTimeout(() => { tSync = 0; sync(); }, Math.min(300000, 12000 * 2 ** fails)); }
 function claim(id) { // a different Google account never inherits this device's progress; the old state is kept aside
-  let o = null; try { o = localStorage.getItem(OWNER); } catch {} if (o === id) return; if (o) { try { localStorage.setItem(KEY + '-' + o, JSON.stringify(S)); } catch {} let x = null; try { x = JSON.parse(localStorage.getItem(KEY + '-' + id)); } catch {} S = valid(x) ? normal(x) : def(); index(); write(); subs.forEach((f) => f()); } try { localStorage.setItem(OWNER, id); } catch {}
+  let o = null; try { o = localStorage.getItem(OWNER); } catch {} if (o === id) return; if (o) { try { localStorage.setItem(KEY + '-' + o, JSON.stringify(S)); } catch {} let x = null; try { x = JSON.parse(localStorage.getItem(KEY + '-' + id)); } catch {} S = valid(x) ? normal(x) : def(); snapAll(); index(); write(); subs.forEach((f) => f()); } try { localStorage.setItem(OWNER, id); } catch {}
 }
-const take = (d) => { if (!valid(d)) return; const a = JSON.stringify(S); const m = normal(E.merge(S, normal(d))); if (JSON.stringify(m) !== a) { S = m; index(); subs.forEach((f) => f()); } };
+const take = (d) => { if (!valid(d)) return; const a = JSON.stringify(S); const m = normal(E.merge(S, normal(d))); if (JSON.stringify(m) !== a) { S = m; snapAll(); index(); subs.forEach((f) => f()); } };
+let pulled = null, lastPull = 0; // before a video opens, the newest position from the other device is fetched, but never waited on for long
+export const freshen = (ms = 2500) => (!A.user() || Date.now() - lastPull < 15000 || navigator.onLine === false ? Promise.resolve() : Promise.race([(busy || sync(), pulled), new Promise((r) => setTimeout(r, ms))]));
 export async function sync() {
-  const u = A.user(); if (!u) return setStatus('off'); if (busy) { dirty = true; return; } busy = true; setStatus('busy'); claim(u.id);
+  const u = A.user(); if (!u) return setStatus('off'); if (busy) { dirty = true; return; } busy = true; let got; pulled = new Promise((r) => { got = r; }); setStatus('busy'); claim(u.id);
   try {
-    const r = await rpc('zeroplus_my_pull', {}); if (A.user()?.id !== u.id) return; rev = r.rev; take(r.data);
+    const r = await rpc('zeroplus_my_pull', {}); if (A.user()?.id !== u.id) return; rev = r.rev; take(r.data); lastPull = Date.now(); got();
     for (let n = 0; n < 5; n++) { dirty = false; const w = await rpc('zeroplus_my_push', { d: S, base_rev: rev }); if (w.ok) { rev = w.rev; break; } if (n === 4) throw new Error('contended'); rev = w.rev; take(w.data); }
     write(); fails = 0; setStatus('ok');
-  } catch { fails = Math.min(5, fails + 1); setStatus(A.user() ? 'fail' : 'out'); dirty = true; } finally { busy = false; if (dirty && A.user()) queueSync(); }
+  } catch { fails = Math.min(5, fails + 1); setStatus(A.user() ? 'fail' : 'out'); dirty = true; } finally { got(); busy = false; if (dirty && A.user()) queueSync(); }
 }
 export const user = A.user, canSignIn = A.canSignIn, signIn = A.signIn, finishSignIn = A.finish; export async function signOut() { flush(); clearTimeout(tSync); tSync = 0; await A.signOut(); setStatus('off'); }
