@@ -211,7 +211,7 @@ export function merge(a, b) {
   o.gone = { ...older.gone, ...newer.gone };
   { const m = new Map(); for (const c of [...(older.chs || []), ...(newer.chs || [])]) if (!o.gone[c.id] && (!m.has(c.id) || (c.ts || 0) >= (m.get(c.id).ts || 0))) m.set(c.id, c); o.chs = [...m.values()]; } // the latest edit of a challenge wins, whichever device made it
   for (const f of ['redeemed', 'notes', 'added', 'goals', 'xm']) {
-    const m = new Map(); for (const x of [...(older[f] || []), ...(newer[f] || [])]) if (!o.gone[x.id]) m.set(x.id, x); o[f] = [...m.values()];
+    const m = new Map(); for (const x of [...(older[f] || []), ...(newer[f] || [])]) if (!o.gone[x.id] && !((m.get(x.id)?.e || 0) > (x.e || 0))) m.set(x.id, x); o[f] = [...m.values()];
   }
   o.created = a.created < b.created ? a.created : b.created; o.seed = a.created < b.created || (a.created === b.created && a.seed < b.seed) ? a.seed : b.seed;
   return o;

@@ -1,7 +1,7 @@
 // State, content index, private vault and sync. Everything works offline; sync is a bonus.
 import * as E from './engine.js'; import * as A from './auth.js';
 const KEY = 'zp-state-v1', VKEY = 'zp-vault-v1';
-const API = 'https://pxiujtqmcqgnofrqfobg.supabase.co/rest/v1/rpc/', FN = 'https://pxiujtqmcqgnofrqfobg.supabase.co/functions/v1/zeroplus-transcript';
+const API = 'https://pxiujtqmcqgnofrqfobg.supabase.co/rest/v1/rpc/';
 
 export const TREATS = [
   { id: 'free', n: 'Two guilt-free hours', cost: 150, k: 'chhota' }, { id: 'meetha', n: 'Something sweet', cost: 220, k: 'chhota' },
@@ -67,7 +67,6 @@ export const challenge = (id) => challenges().find((c) => c.id === id);
 export function lead() { const k = E.dayKey(); return challenges().find((c) => { const x = E.chStats(S, c, k); return x.on && !x.complete && !x.over && !x.soon; }) || null; }
 export const setCh = (id, v) => { const c = challenge(id); if (!c) return; const { start, ...o } = E.chSet(S, c); S.ch[id] = { ...o, ...v, ts: Date.now() }; save(true); };
 export function step(key) { for (const c of challenges()) { const s = E.chSteps(c).find((x) => x.key === key); if (s) return { c, s }; } return null; }
-export const tr = { get: (v) => rpc('zeroplus_tr_get', { v }), put: (v, d) => rpc('zeroplus_tr_put', { v, d }), auto: (v) => rpc('', { v }, FN, 45000) }; // auto: a small server function reads YouTube’s captions
 export const on = (f, id) => S[f][id] > 0;
 export const flip = (f, id) => { S[f][id] = on(f, id) ? -Date.now() : Date.now(); if (f === 'no') index(); save(); return on(f, id); };
 export const goals = () => [...cat.goals.map((g) => ({ ...g, m: [...g.m, ...S.xm.filter((x) => x.g === g.id)] })), ...S.goals.map((g) => ({ ...g, own: true, m: [...g.m, ...S.xm.filter((x) => x.g === g.id)] }))];
@@ -116,10 +115,10 @@ export function lock() { flush(); try { localStorage.removeItem(VKEY); } catch {
 // ---------- sync: one row per signed-in person. Pull, merge, push; if another device got there first, merge again.
 export let status = A.user() ? 'busy' : 'off'; let rev = 0, busy = false, dirty = false, tSync = 0, fails = 0; const OWNER = 'zp-owner';
 const setStatus = (s) => { if (s !== status) { status = s; dispatchEvent(new CustomEvent('zp-sync')); } };
-async function rpc(fn, body, base = API, wait = 15000) {
+async function rpc(fn, body) {
   for (let n = 0; ; n++) {
-    const t = await A.access(n > 0); if (!t) throw new Error('signed out'); const c = new AbortController(), to = setTimeout(() => c.abort(), wait);
-    try { const r = await fetch(base + fn, { method: 'POST', headers: { apikey: A.PUB, authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: c.signal }); if (r.status === 401 && !n) continue; if (!r.ok) throw new Error(r.status); return await r.json(); } finally { clearTimeout(to); }
+    const t = await A.access(n > 0); if (!t) throw new Error('signed out'); const c = new AbortController(), to = setTimeout(() => c.abort(), 15000);
+    try { const r = await fetch(API + fn, { method: 'POST', headers: { apikey: A.PUB, authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: c.signal }); if (r.status === 401 && !n) continue; if (!r.ok) throw new Error(r.status); return await r.json(); } finally { clearTimeout(to); }
   }
 }
 function queueSync() { dirty = true; if (A.user() && !tSync) tSync = setTimeout(() => { tSync = 0; sync(); }, Math.min(300000, 12000 * 2 ** fails)); }
