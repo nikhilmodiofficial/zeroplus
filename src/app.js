@@ -466,6 +466,10 @@ const act = {
   look() { S.look = LOOKS[(LOOKS.indexOf(S.look) + 1) % LOOKS.length] || 'raat'; DB.save(true); const go = () => { applyLook(); maps.forEach((m) => m.redraw()); }; if (document.startViewTransition && !calm()) document.startViewTransition(go); else go(); toast({ auto: 'Theme follows the time of day.', din: 'Light theme.', raat: 'Dark theme.' }[S.look]); },
   keys: () => show(`<h2 tabindex="-1">Keyboard</h2><dl class="keys">${[['1 to 4', 'Switch pages'], ['A', 'Add something'], ['/', 'Search Time Pass'], ['O', 'Open today’s set'], ['N', 'Next surprise'], ['B', 'Save this moment of the video'], ['Esc', 'Back to today']].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`),
 };
+document.addEventListener('toggle', (e) => { // a menu always opens where all of it can be seen
+  const d = e.target; if (!d.matches?.('details.more') || !d.open) return; const m = $('.menu2', d); m.classList.remove('up'); m.style.translate = ''; const r = m.getBoundingClientRect(), room = d.closest('.room')?.getBoundingClientRect().bottom ?? 1e9, tabs = $('#tabs').getBoundingClientRect(), floor = Math.min(innerHeight, room, tabs.top > innerHeight / 2 ? tabs.top : 1e9) - 8;
+  if (r.bottom > floor && d.getBoundingClientRect().top - r.height > 130) m.classList.add('up'); const over = r.right - (document.documentElement.clientWidth - 12); if (over > 0) m.style.translate = `${-over}px 0`;
+}, true);
 document.addEventListener('click', (e) => { for (const d of $$('details.more[open]')) if (!d.contains(e.target) || e.target.closest('.menu2 button, .menu2 a')) d.open = false; });
 document.addEventListener('keydown', (e) => { const d = e.key === 'Escape' && $('details.more[open]'); if (d) { d.open = false; $('summary', d).focus(); e.stopImmediatePropagation(); } }, true);
 document.addEventListener('click', async (e) => {
