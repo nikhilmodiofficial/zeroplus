@@ -40,13 +40,13 @@ export async function playlistIds(list) {
 }
 export function parseLink(raw) {
   let u; try { u = new URL(/^https?:\/\//i.test(raw.trim()) ? raw.trim() : 'https://' + raw.trim()); } catch { return null; }
-  if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.') || u.username || u.password) return null; const h = u.hostname.replace(/^(www|m|music)\./, ''); const ok = (x) => /^[\w-]{11}$/.test(x || '');
+  if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.') || u.username || u.password) return null; const h = u.hostname.replace(/^(www|m|music)\./, ''); const ok = (x) => /^[\w-]{11}$/.test(x || '') && x !== 'constructor';
   if (h === 'youtu.be' || h === 'youtube.com' || h === 'youtube-nocookie.com') {
     const id = h === 'youtu.be' ? u.pathname.slice(1, 12) : u.searchParams.get('v') || (u.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{11})/) || [])[1]; const list = u.searchParams.get('list');
     if (ok(id)) return { kind: 0, id }; if (list && /^[\w-]{10,64}$/.test(list)) return { kind: 'list', list }; return null;
   }
   u.hash = ''; for (const k of [...u.searchParams.keys()]) if (/^utm_|^fbclid$|^gclid$/.test(k)) u.searchParams.delete(k);
-  const slug = decodeURIComponent((u.pathname.split('/').filter(Boolean).pop() || h).replace(/\.\w{2,5}$/, '').replace(/%(?![\da-f]{2})/gi, '')).replace(/[-_+]+/g, ' ').trim();
+  const words = (t) => { try { return decodeURIComponent(t); } catch { return t; } }; const slug = words((u.pathname.split('/').filter(Boolean).pop() || h).replace(/\.\w{2,5}$/, '').replace(/%(?![\da-f]{2})/gi, '')).replace(/[-_+]+/g, ' ').trim();
   return { kind: 1, id: u.href, host: h, guess: slug.charAt(0).toUpperCase() + slug.slice(1) };
 }
 export async function ytTitle(id) { for (const u of [`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`, `https://noembed.com/embed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`]) { try { const c = new AbortController(); setTimeout(() => c.abort(), 5000); const r = await fetch(u, { signal: c.signal }); const j = await r.json(); if (j.title) return { t: String(j.title).slice(0, 200), c: String(j.author_name || '').slice(0, 80) }; } catch {} } return null; }

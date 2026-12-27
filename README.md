@@ -2,7 +2,7 @@
 
 A personal learning portal. Every video or article is a dot. Finish it and it becomes a plus.
 
-Static site: vanilla JavaScript, raw WebGL2, no framework, no login, no tracking.
+Static site: vanilla JavaScript, raw WebGL2, no framework, no tracking. Sign-in is optional, only for sync.
 
 - `src/engine.js` plans the day. A series never continues on the very next day, and its order never breaks.
 - `src/meter.js` counts time. Only real playback counts: not pauses, seeks, hidden tabs, sleep or a second tab.
